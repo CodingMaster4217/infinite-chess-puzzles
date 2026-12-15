@@ -21,6 +21,7 @@ import {
   type MoveAnalysis,
 } from "./analysis";
 import { BOT_LEVELS, pickBotMove, PlayEngine, type BotLevel } from "./play";
+import { OPENINGS, type Opening, type OpeningLine } from "./openings";
 import "./style.css";
 
 const store: ProgressStore = new LocalStorageProgressStore();
@@ -128,6 +129,7 @@ app.innerHTML = `
     <button type="button" data-view="puzzles">Puzzles</button>
     <button type="button" data-view="analyze">Analyze my games</button>
     <button type="button" data-view="play">Play vs bot</button>
+    <button type="button" data-view="openings">Openings</button>
   </nav>
 
   <main class="dashboard" id="view-dashboard">
@@ -143,6 +145,7 @@ app.innerHTML = `
         <button type="button" class="primary" id="dash-start-puzzles">Start puzzles →</button>
         <button type="button" id="dash-start-analyze">Analyze my game →</button>
         <button type="button" id="dash-start-play">Play vs bot →</button>
+        <button type="button" id="dash-start-openings">Practice openings →</button>
       </div>
     </section>
 
@@ -181,6 +184,15 @@ app.innerHTML = `
       (maximum Stockfish). Afterwards, send the game to the Analyze page and
       turn your mistakes into review puzzles.</p>
       <p class="dash-stats" id="dash-play-stats"></p>
+    </section>
+
+    <section class="dash-card">
+      <h2>📖 Openings page</h2>
+      <p>Practice 10 openings as White or Black — Italian, London, Sicilian,
+      French and more — each with variations, move-by-move explanations, and
+      what to do when your opponent deviates. Learn mode tells you the book
+      move; Quiz mode tests your recall.</p>
+      <p class="dash-stats" id="dash-openings-stats"></p>
     </section>
 
     <section class="dash-card">
@@ -366,6 +378,54 @@ app.innerHTML = `
       <section class="analyze-results">
         <h2>Moves</h2>
         <div class="play-moves" id="play-moves">No moves yet.</div>
+      </section>
+    </aside>
+  </main>
+
+  <main class="layout" id="view-openings" hidden>
+    <section class="board-wrap">
+      <div class="board-status" id="opening-status" role="status" aria-live="polite">Pick an opening to start.</div>
+      <div id="opening-board" class="board theme-green" aria-label="Opening board"></div>
+      <div class="board-meta" id="opening-meta"></div>
+    </section>
+    <aside class="panel">
+      <section class="analyze-box">
+        <h2>Practice openings</h2>
+        <label>
+          Play as
+          <select id="opening-color">
+            <option value="w">White</option>
+            <option value="b">Black</option>
+          </select>
+        </label>
+        <label>
+          Opening
+          <select id="opening-select"></select>
+        </label>
+        <label>
+          Variation
+          <select id="opening-line"></select>
+        </label>
+        <label>
+          Mode
+          <select id="opening-mode">
+            <option value="learn">Learn — tell me the book move</option>
+            <option value="quiz">Quiz — test my recall</option>
+          </select>
+        </label>
+        <p class="fine-print" id="opening-plan"></p>
+        <div class="actions">
+          <button type="button" class="primary" id="opening-restart-btn">Restart line</button>
+          <button type="button" id="opening-hint-btn">Hint</button>
+          <button type="button" id="opening-playout-btn">Play it out vs bot</button>
+        </div>
+        <p class="fine-print" id="opening-progress"></p>
+      </section>
+      <section class="analyze-results">
+        <h2>If they deviate…</h2>
+        <ul class="dash-list" id="opening-sidelines"></ul>
+        <h2>Moves</h2>
+        <div class="play-moves" id="opening-moves">No moves yet.</div>
       </section>
     </aside>
   </main>
@@ -831,6 +891,7 @@ boardThemeSelect.addEventListener("change", () => {
   boardEl.className = `board theme-${boardThemeSelect.value}`;
   analysisBoardEl.className = `board theme-${boardThemeSelect.value}`;
   playBoardEl.className = `board theme-${boardThemeSelect.value}`;
+  openingBoardEl.className = `board theme-${boardThemeSelect.value}`;
   save();
 });
 
@@ -891,7 +952,7 @@ document.querySelector("#reset-btn")!.addEventListener("click", () => {
 
 // --- Views: dashboard / puzzles / analyze ---
 
-type View = "dashboard" | "puzzles" | "analyze" | "play";
+type View = "dashboard" | "puzzles" | "analyze" | "play" | "openings";
 let puzzleStarted = false;
 
 const analysisBoardEl = document.querySelector<HTMLDivElement>("#analysis-board")!;
@@ -907,7 +968,7 @@ function showView(view: View, updateHash = true): void {
     history.replaceState(null, "", `#/${view}`);
   }
   window.scrollTo({ top: 0 });
-  for (const name of ["dashboard", "puzzles", "analyze", "play"] as View[]) {
+  for (const name of ["dashboard", "puzzles", "analyze", "play", "openings"] as View[]) {
     document.querySelector<HTMLElement>(`#view-${name}`)!.hidden = name !== view;
   }
   document.querySelectorAll<HTMLButtonElement>(".view-nav button").forEach((btn) => {
@@ -922,6 +983,10 @@ function showView(view: View, updateHash = true): void {
   if (view === "play" && !playStarted) {
     playStarted = true;
     startPlayGame();
+  }
+  if (view === "openings" && !openingStarted) {
+    openingStarted = true;
+    startOpeningLine();
   }
 }
 
@@ -948,6 +1013,7 @@ function renderDashboard(): void {
         : progress.gamesAnalyzed === 0
           ? "Next step: analyze one of your games and queue your mistakes as puzzles."
           : "Next step: keep the streak going with a few puzzles at your rating.";
+  document.querySelector("#dash-openings-stats")!.textContent = openingProgressSummary();
   document.querySelector("#dash-play-stats")!.textContent =
     "No clock, take-backs allowed — finish a game and analyze it in one click.";
   document.querySelector("#dash-puzzle-stats")!.textContent =
@@ -975,6 +1041,7 @@ document.querySelector("#dash-review")!.addEventListener("click", () => {
 });
 document.querySelector("#dash-start-analyze")!.addEventListener("click", () => showView("analyze"));
 document.querySelector("#dash-start-play")!.addEventListener("click", () => showView("play"));
+document.querySelector("#dash-start-openings")!.addEventListener("click", () => showView("openings"));
 document.querySelector("#dash-sample")!.addEventListener("click", () => {
   showView("analyze");
   loadSamplePgn();
@@ -1199,6 +1266,264 @@ document.querySelector("#play-analyze-btn")!.addEventListener("click", () => {
   analysisStatus.textContent = "Your bot game is loaded — press Analyze with Stockfish.";
 });
 
+
+// --- Openings trainer ---
+
+interface OpeningProgressEntry { learnDone: boolean; quizMistakes: number | null }
+type OpeningProgress = Record<string, OpeningProgressEntry>;
+
+function loadOpeningProgress(): OpeningProgress {
+  try {
+    return JSON.parse(localStorage.getItem("icp-openings-progress") ?? "{}") as OpeningProgress;
+  } catch { return {}; }
+}
+function openingProgressSummary(): string {
+  const prog = loadOpeningProgress();
+  const total = OPENINGS.reduce((n, o) => n + o.lines.length, 0);
+  const done = Object.values(prog).filter((e) => e.learnDone).length;
+  const quizzed = Object.values(prog).filter((e) => e.quizMistakes !== null).length;
+  return done === 0
+    ? `${total} lines across 10 openings — start with Learn mode.`
+    : `${done}/${total} lines learned · ${quizzed} quizzed.`;
+}
+
+let openingStarted = false;
+let openingChess = new Chess();
+let openingCurrent: Opening = OPENINGS[0];
+let openingLine: OpeningLine = OPENINGS[0].lines[0];
+let openingPly = 0;
+let openingSelected: string | null = null;
+let openingLastMove: { from: string; to: string } | null = null;
+let openingMistakes = 0;
+let openingHints = 0;
+let openingDone = false;
+let openingBusy = false;
+let openingHintSquares = new Set<string>();
+
+const openingBoardEl = document.querySelector<HTMLDivElement>("#opening-board")!;
+openingBoardEl.className = `board theme-${progress.settings.boardTheme}`;
+const openingStatusEl = document.querySelector<HTMLDivElement>("#opening-status")!;
+const openingMetaEl = document.querySelector<HTMLDivElement>("#opening-meta")!;
+const openingMovesEl = document.querySelector<HTMLDivElement>("#opening-moves")!;
+const openingColorSelect = document.querySelector<HTMLSelectElement>("#opening-color")!;
+const openingSelect = document.querySelector<HTMLSelectElement>("#opening-select")!;
+const openingLineSelect = document.querySelector<HTMLSelectElement>("#opening-line")!;
+const openingModeSelect = document.querySelector<HTMLSelectElement>("#opening-mode")!;
+
+const openingBoard = new BoardView(openingBoardEl, {
+  canSelect: (sq) =>
+    !openingDone && !openingBusy && openingChess.turn() === openingCurrent.color &&
+    openingChess.get(sq as Square)?.color === openingCurrent.color,
+  onSquare: (sq) => handleOpeningSquare(sq),
+  onDrop: (from, to) => attemptOpeningMove(from, to),
+});
+
+function fillOpeningSelects(): void {
+  const color = openingColorSelect.value as "w" | "b";
+  openingSelect.innerHTML = OPENINGS.filter((o) => o.color === color)
+    .map((o) => `<option value="${o.id}">${o.name} (${o.eco})</option>`).join("");
+  fillLineSelect();
+}
+function fillLineSelect(): void {
+  const opening = OPENINGS.find((o) => o.id === openingSelect.value) ?? OPENINGS[0];
+  const prog = loadOpeningProgress();
+  openingLineSelect.innerHTML = opening.lines.map((line, i) => {
+    const entry = prog[`${opening.id}:${i}`];
+    const mark = entry?.quizMistakes === 0 ? " ★" : entry?.learnDone ? " ✓" : "";
+    return `<option value="${i}">${line.name}${mark}</option>`;
+  }).join("");
+}
+
+function openingBookMove(): { san: string; from: string; to: string } | null {
+  const san = openingLine.moves[openingPly];
+  if (!san) return null;
+  const probe = new Chess(openingChess.fen());
+  const move = probe.move(san);
+  return { san, from: move.from, to: move.to };
+}
+
+function renderOpening(message?: string): void {
+  const legalTargets = new Set<string>();
+  if (openingSelected && !openingDone && !openingBusy) {
+    for (const m of openingChess.moves({ square: openingSelected as Square, verbose: true })) {
+      legalTargets.add(m.to);
+    }
+  }
+  openingBoard.render({
+    pieces: piecesMap(openingChess),
+    orientation: openingCurrent.color,
+    selected: openingSelected,
+    legalTargets,
+    lastMove: openingLastMove,
+    hintSquares: openingHintSquares,
+    wrongSquare: null,
+    checkSquare: checkSquare(openingChess),
+  });
+  if (message) openingStatusEl.textContent = message;
+  openingMetaEl.innerHTML =
+    `<strong>${openingCurrent.name}</strong> · ${openingLine.name} · ` +
+    `move ${Math.min(openingPly + 1, openingLine.moves.length)}/${openingLine.moves.length}` +
+    (openingModeSelect.value === "quiz" ? ` · mistakes ${openingMistakes}` : "");
+  const history = openingChess.history();
+  openingMovesEl.textContent = history.length
+    ? history.map((san, i) => (i % 2 === 0 ? `${i / 2 + 1}. ${san}` : san)).join(" ")
+    : "No moves yet.";
+  document.querySelector("#opening-plan")!.textContent = openingCurrent.plan;
+  document.querySelector("#opening-sidelines")!.innerHTML =
+    openingCurrent.sidelines.map((t) => `<li>${t}</li>`).join("");
+  document.querySelector("#opening-progress")!.textContent = openingProgressSummary();
+}
+
+function promptOpeningMove(prefix = ""): void {
+  const book = openingBookMove();
+  if (!book) return;
+  const note = openingLine.notes[openingPly];
+  if (openingModeSelect.value === "learn") {
+    openingHintSquares = new Set([book.from, book.to]);
+    renderOpening(`${prefix}Play ${book.san}.${note ? ` ${note}` : ""}`);
+  } else {
+    openingHintSquares = new Set();
+    renderOpening(`${prefix}Your move — what's the book move?`);
+  }
+}
+
+function finishOpeningLine(): void {
+  openingDone = true;
+  openingHintSquares = new Set();
+  const prog = loadOpeningProgress();
+  const key = `${openingCurrent.id}:${openingLineSelect.value}`;
+  const entry = prog[key] ?? { learnDone: false, quizMistakes: null };
+  if (openingModeSelect.value === "learn") entry.learnDone = true;
+  else entry.quizMistakes = entry.quizMistakes === null
+    ? openingMistakes : Math.min(entry.quizMistakes, openingMistakes);
+  prog[key] = entry;
+  localStorage.setItem("icp-openings-progress", JSON.stringify(prog));
+  fillLineSelect();
+  openingLineSelect.value = key.split(":")[1];
+  renderOpening(
+    openingModeSelect.value === "learn"
+      ? `Line complete ✓ Now try it in Quiz mode, or play it out vs the bot.`
+      : openingMistakes === 0
+        ? `Perfect recall ★ Line complete with no mistakes.`
+        : `Line complete with ${openingMistakes} mistake${openingMistakes === 1 ? "" : "s"} — restart to clean it up.`,
+  );
+}
+
+function advanceOpening(): void {
+  if (openingPly >= openingLine.moves.length) { finishOpeningLine(); return; }
+  if (openingChess.turn() === openingCurrent.color) { promptOpeningMove(); return; }
+  // Opponent's book reply, announced then played.
+  const book = openingBookMove()!;
+  const note = openingLine.notes[openingPly];
+  openingBusy = true;
+  openingHintSquares = new Set([book.from, book.to]);
+  renderOpening(`Opponent plays ${book.san}.${note ? ` ${note}` : ""}`);
+  setTimeout(() => {
+    const move = openingChess.move(book.san);
+    openingPly++;
+    openingLastMove = { from: move.from, to: move.to };
+    openingBusy = false;
+    playSound(move.captured ? "capture" : "move");
+    if (openingPly >= openingLine.moves.length) { finishOpeningLine(); return; }
+    promptOpeningMove();
+  }, 700);
+}
+
+function startOpeningLine(): void {
+  openingCurrent = OPENINGS.find((o) => o.id === openingSelect.value) ?? OPENINGS[0];
+  openingLine = openingCurrent.lines[Number(openingLineSelect.value) || 0];
+  openingChess = new Chess();
+  openingPly = 0;
+  openingSelected = null;
+  openingLastMove = null;
+  openingMistakes = 0;
+  openingHints = 0;
+  openingDone = false;
+  openingBusy = false;
+  openingHintSquares = new Set();
+  renderOpening();
+  advanceOpening();
+}
+
+function handleOpeningSquare(sq: string): void {
+  if (openingDone || openingBusy || openingChess.turn() !== openingCurrent.color) return;
+  if (openingSelected && sq !== openingSelected) { attemptOpeningMove(openingSelected, sq); return; }
+  openingSelected = openingChess.get(sq as Square)?.color === openingCurrent.color
+    ? (openingSelected === sq ? null : sq) : null;
+  renderOpening();
+}
+
+function attemptOpeningMove(from: string, to: string): void {
+  if (openingDone || openingBusy || openingChess.turn() !== openingCurrent.color) return;
+  const legal = openingChess.moves({ square: from as Square, verbose: true }).filter((m) => m.to === to);
+  if (legal.length === 0) {
+    openingSelected = openingChess.get(to as Square)?.color === openingCurrent.color ? to : null;
+    renderOpening();
+    return;
+  }
+  const book = openingBookMove()!;
+  const played = legal[0];
+  if (played.san !== book.san) {
+    openingMistakes++;
+    openingSelected = null;
+    playSound("wrong");
+    const note = openingLine.notes[openingPly];
+    renderOpening(
+      openingModeSelect.value === "learn"
+        ? `That's ${played.san} — the book move is ${book.san}.${note ? ` ${note}` : ""} Try again.`
+        : `Not the book move (${played.san}). ${openingMistakes >= 2 ? `It's ${book.san}.${note ? ` ${note}` : ""}` : "Think about the plan and try again."}`,
+    );
+    if (openingModeSelect.value === "learn" || openingMistakes >= 2) {
+      openingHintSquares = new Set([book.from, book.to]);
+      renderOpening(openingStatusEl.textContent ?? undefined);
+    }
+    return;
+  }
+  const move = openingChess.move(book.san);
+  openingPly++;
+  openingLastMove = { from: move.from, to: move.to };
+  openingSelected = null;
+  openingHintSquares = new Set();
+  playSound(move.captured ? "capture" : "move");
+  advanceOpening();
+}
+
+openingColorSelect.addEventListener("change", () => { fillOpeningSelects(); startOpeningLine(); });
+openingSelect.addEventListener("change", () => { fillLineSelect(); startOpeningLine(); });
+openingLineSelect.addEventListener("change", startOpeningLine);
+openingModeSelect.addEventListener("change", startOpeningLine);
+document.querySelector("#opening-restart-btn")!.addEventListener("click", startOpeningLine);
+document.querySelector("#opening-hint-btn")!.addEventListener("click", () => {
+  if (openingDone || openingBusy || openingChess.turn() !== openingCurrent.color) return;
+  const book = openingBookMove()!;
+  openingHints++;
+  if (openingModeSelect.value === "quiz") openingMistakes++;
+  openingHintSquares = new Set([book.from, book.to]);
+  const note = openingLine.notes[openingPly];
+  renderOpening(`Hint: play ${book.san}.${note ? ` ${note}` : ""}`);
+});
+document.querySelector("#opening-playout-btn")!.addEventListener("click", () => {
+  playGeneration++;
+  playEngine.stop();
+  playStarted = true;
+  playLevel = BOT_LEVELS[1];
+  botLevelSelect.value = playLevel.id;
+  playPlayerColor = openingCurrent.color;
+  playColorSelect.value = playPlayerColor;
+  playChess = new Chess(openingChess.fen());
+  playSelected = null;
+  playLastMove = openingLastMove;
+  playThinking = false;
+  playOver = false;
+  showView("play");
+  renderPlay();
+  playStatusEl.textContent =
+    `Playing out the ${openingCurrent.name} (${openingLine.name}) vs Intermediate. ` +
+    (playChess.turn() === playPlayerColor ? "Your move." : "Bot to move…");
+  if (playChess.turn() !== playPlayerColor) void botMove();
+});
+fillOpeningSelects();
+
 // --- Own-game analysis ---
 
 const engine = new Engine();
@@ -1408,12 +1733,12 @@ document.querySelector("#add-mistakes-btn")!.addEventListener("click", () => {
 
 renderStats();
 renderOnlineStatus();
-const initialView = (["puzzles", "analyze", "play"] as View[]).find(
+const initialView = (["puzzles", "analyze", "play", "openings"] as View[]).find(
   (v) => window.location.hash === `#/${v}`,
 );
 showView(initialView ?? "dashboard", false);
 window.addEventListener("hashchange", () => {
-  const view = (["dashboard", "puzzles", "analyze", "play"] as View[]).find(
+  const view = (["dashboard", "puzzles", "analyze", "play", "openings"] as View[]).find(
     (v) => window.location.hash === `#/${v}`,
   );
   if (view) showView(view, false);

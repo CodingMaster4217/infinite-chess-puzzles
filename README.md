@@ -42,6 +42,13 @@ queue live in your browser.
   to the Analyze page. Weaker levels use lower engine skill, shallower
   search, and occasional suboptimal moves, so ratings are approximate.
 
+- **Openings trainer** — practice 10 openings as White or Black (Italian,
+  Ruy Lopez, London, Queen's Gambit, Vienna; Sicilian, French, Caro-Kann,
+  King's Indian, Scandinavian), 3 variations each with move-by-move
+  explanations and deviation guidance. Learn mode tells you the book move;
+  Quiz mode tests recall; progress is saved, and any line can be played out
+  against the bot.
+
 ## Roadmap
 
 - **V2 — training hub:** daily plan, weakness dashboard, concept cards,
