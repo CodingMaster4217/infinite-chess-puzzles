@@ -11,6 +11,15 @@ import {
   type ProgressStore,
 } from "./storage";
 import { BANDS, bandForRating, type BandId, type Progress, type Puzzle } from "./types";
+import {
+  analyzeGame,
+  Engine,
+  formatEval,
+  mistakeToPuzzle,
+  SAMPLE_PGN,
+  type GameAnalysis,
+  type MoveAnalysis,
+} from "./analysis";
 import "./style.css";
 
 const store: ProgressStore = new LocalStorageProgressStore();
@@ -113,7 +122,87 @@ app.innerHTML = `
     </div>
   </header>
 
-  <main class="layout">
+  <nav class="view-nav" aria-label="Main">
+    <button type="button" data-view="dashboard" class="active">Dashboard</button>
+    <button type="button" data-view="puzzles">Puzzles</button>
+    <button type="button" data-view="analyze">Analyze my games</button>
+  </nav>
+
+  <main class="dashboard" id="view-dashboard">
+    <section class="dash-card">
+      <h2>♞ Puzzles</h2>
+      <p>Endless tactics at your level — bundled packs plus fresh Lichess puzzles,
+      adaptive rating, themes, and a spaced-repetition review queue for the ones you miss.</p>
+      <p class="dash-stats" id="dash-puzzle-stats"></p>
+      <div class="dash-actions">
+        <button type="button" class="primary" id="dash-start-puzzles">Start puzzles →</button>
+        <button type="button" id="dash-review" hidden>Review due puzzles</button>
+      </div>
+    </section>
+    <section class="dash-card">
+      <h2>🔍 Analyze my games</h2>
+      <p>Paste or upload a PGN and Stockfish analyzes it right here in your browser —
+      nothing is uploaded. See your accuracy, find blunders and mistakes, and turn
+      them into personal puzzles in your review queue.</p>
+      <p class="dash-stats" id="dash-analyze-stats"></p>
+      <div class="dash-actions">
+        <button type="button" class="primary" id="dash-start-analyze">Analyze a game →</button>
+        <button type="button" id="dash-sample">Try the sample game</button>
+      </div>
+    </section>
+  </main>
+
+  <main class="layout" id="view-analyze" hidden>
+    <section class="board-wrap">
+      <div class="board-status" id="analysis-status" role="status" aria-live="polite">
+        Paste a PGN, upload one, or load the sample game.
+      </div>
+      <div id="analysis-board" class="board theme-green" aria-label="Analysis board"></div>
+      <div class="board-meta" id="analysis-meta"></div>
+    </section>
+
+    <aside class="panel">
+      <section class="analyze-box">
+        <h2>Your game (PGN)</h2>
+        <textarea id="pgn-input" rows="7" placeholder="Paste PGN here, e.g. 1. e4 e5 2. Nf3 Nc6 …" aria-label="PGN input"></textarea>
+        <div class="progress-actions">
+          <button type="button" id="pgn-upload-btn">Upload .pgn</button>
+          <input type="file" id="pgn-file" accept=".pgn,text/plain" hidden />
+          <button type="button" id="pgn-sample-btn">Sample game</button>
+          <label class="inline">
+            Depth
+            <select id="depth-select">
+              <option value="10">Fast (10)</option>
+              <option value="12" selected>Normal (12)</option>
+              <option value="14">Deep (14)</option>
+            </select>
+          </label>
+        </div>
+        <button type="button" class="primary" id="analyze-btn">Analyze with Stockfish</button>
+        <progress id="analysis-progress" max="100" value="0" hidden></progress>
+        <p class="fine-print">Analysis runs locally with Stockfish 19 (lite). A typical
+        game takes under a minute; your games never leave this browser.</p>
+      </section>
+
+      <section class="analyze-results" id="analysis-results" hidden>
+        <h2 id="analysis-title">Results</h2>
+        <div id="analysis-summary"></div>
+        <label class="inline">
+          Create puzzles from
+          <select id="mistake-color">
+            <option value="both">Both players' mistakes</option>
+            <option value="w">White's mistakes</option>
+            <option value="b">Black's mistakes</option>
+          </select>
+        </label>
+        <button type="button" class="primary" id="add-mistakes-btn">Add mistakes to review queue</button>
+        <p class="fine-print" id="add-mistakes-status"></p>
+        <div class="move-list" id="move-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <main class="layout" id="view-puzzles" hidden>
     <section class="board-wrap">
       <div class="board-status" id="board-status" role="status" aria-live="polite">Loading puzzles…</div>
       <div id="board" class="board theme-green" aria-label="Chess board"></div>
@@ -189,7 +278,9 @@ app.innerHTML = `
     <p>
       Puzzles from the <a href="https://database.lichess.org/#puzzles" rel="noopener">Lichess puzzle database</a>
       (CC0), plus fresh puzzles fetched from the Lichess API when online mode is on.
-      Piece set: Cburnett. Built with TypeScript, Vite and chess.js.
+      Piece set: Cburnett. Game analysis by
+      <a href="engine/NOTICE.md" rel="noopener">Stockfish 19</a> (GPLv3), running locally.
+      Built with TypeScript, Vite and chess.js.
     </p>
     <p>How it works: find the best move sequence. A wrong move, hint, reveal or skip counts as a
     failed attempt for rating, and the puzzle joins your review queue to come back later.</p>
@@ -263,6 +354,7 @@ function render(): void {
     `Puzzle <strong>${session.puzzle.id}</strong> · rated <strong>${session.puzzle.rating}</strong>` +
     (reviewing ? ` · <strong>review</strong> (rating unchanged)` : "") +
     (session.puzzle.source === "lichess-api" ? ` · fresh from Lichess` : "") +
+    (session.puzzle.source === "own-game" ? ` · from your game` : "") +
     (themes.length ? `<br />Themes: ${themes.map(prettyTheme).join(", ")}` : "");
   nextBtn.hidden = !session.finished;
   renderStats();
@@ -641,6 +733,7 @@ boardEl.className = `board theme-${progress.settings.boardTheme}`;
 boardThemeSelect.addEventListener("change", () => {
   progress.settings.boardTheme = boardThemeSelect.value;
   boardEl.className = `board theme-${boardThemeSelect.value}`;
+  analysisBoardEl.className = `board theme-${boardThemeSelect.value}`;
   save();
 });
 
@@ -698,10 +791,275 @@ document.querySelector("#reset-btn")!.addEventListener("click", () => {
   void startNextPuzzle();
 });
 
+
+// --- Views: dashboard / puzzles / analyze ---
+
+type View = "dashboard" | "puzzles" | "analyze";
+let puzzleStarted = false;
+
+const analysisBoardEl = document.querySelector<HTMLDivElement>("#analysis-board")!;
+analysisBoardEl.className = `board theme-${progress.settings.boardTheme}`;
+const analysisBoard = new BoardView(analysisBoardEl, {
+  canSelect: () => false,
+  onSquare: () => undefined,
+  onDrop: () => undefined,
+});
+
+function showView(view: View): void {
+  for (const name of ["dashboard", "puzzles", "analyze"] as View[]) {
+    document.querySelector<HTMLElement>(`#view-${name}`)!.hidden = name !== view;
+  }
+  document.querySelectorAll<HTMLButtonElement>(".view-nav button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === view);
+  });
+  if (view === "dashboard") renderDashboard();
+  if (view === "puzzles" && !puzzleStarted) {
+    puzzleStarted = true;
+    void startNextPuzzle();
+  }
+  if (view === "analyze" && !lastAnalysis) renderAnalysisPreview(null);
+}
+
+function renderDashboard(): void {
+  const now = Date.now();
+  const due = progress.review.filter((r) => r.dueAt <= now).length;
+  const attempts = progress.solved + progress.failed;
+  const accuracy = attempts ? Math.round((progress.solved / attempts) * 100) : 0;
+  document.querySelector("#dash-puzzle-stats")!.textContent =
+    `Rating ${progress.rating} · ${progress.solved} solved · ${accuracy}% accuracy · ` +
+    `${progress.review.length} in review queue (${due} due)`;
+  const reviewDashBtn = document.querySelector<HTMLButtonElement>("#dash-review")!;
+  reviewDashBtn.hidden = progress.review.length === 0;
+  reviewDashBtn.textContent = `Review due puzzles (${due} due)`;
+  const ownCount = progress.review.filter((r) => r.puzzle?.source === "own-game").length;
+  document.querySelector("#dash-analyze-stats")!.textContent = ownCount
+    ? `${ownCount} puzzle${ownCount === 1 ? "" : "s"} from your own games in the review queue.`
+    : "No games analyzed yet — the sample game (Morphy's Opera Game) takes under a minute.";
+}
+
+document.querySelectorAll<HTMLButtonElement>(".view-nav button").forEach((btn) => {
+  btn.addEventListener("click", () => showView(btn.dataset.view as View));
+});
+document.querySelector("#dash-start-puzzles")!.addEventListener("click", () => showView("puzzles"));
+document.querySelector("#dash-review")!.addEventListener("click", () => {
+  reviewing = true;
+  puzzleStarted = false;
+  session = null;
+  showView("puzzles");
+});
+document.querySelector("#dash-start-analyze")!.addEventListener("click", () => showView("analyze"));
+document.querySelector("#dash-sample")!.addEventListener("click", () => {
+  showView("analyze");
+  loadSamplePgn();
+});
+
+// --- Own-game analysis ---
+
+const engine = new Engine();
+let lastAnalysis: GameAnalysis | null = null;
+let analyzing = false;
+
+const pgnInput = document.querySelector<HTMLTextAreaElement>("#pgn-input")!;
+const analyzeBtn = document.querySelector<HTMLButtonElement>("#analyze-btn")!;
+const analysisStatus = document.querySelector<HTMLDivElement>("#analysis-status")!;
+const analysisMeta = document.querySelector<HTMLDivElement>("#analysis-meta")!;
+const analysisProgress = document.querySelector<HTMLProgressElement>("#analysis-progress")!;
+
+function loadSamplePgn(): void {
+  pgnInput.value = SAMPLE_PGN;
+  analysisStatus.textContent = "Sample loaded: Morphy's Opera Game (1858). Hit Analyze.";
+  analysisStatus.dataset.kind = "info";
+}
+
+document.querySelector("#pgn-sample-btn")!.addEventListener("click", loadSamplePgn);
+const pgnFile = document.querySelector<HTMLInputElement>("#pgn-file")!;
+document.querySelector("#pgn-upload-btn")!.addEventListener("click", () => pgnFile.click());
+pgnFile.addEventListener("change", async () => {
+  const file = pgnFile.files?.[0];
+  if (!file) return;
+  pgnInput.value = await file.text();
+  analysisStatus.textContent = `Loaded ${file.name}. Hit Analyze.`;
+  analysisStatus.dataset.kind = "info";
+  pgnFile.value = "";
+});
+
+function renderAnalysisPreview(move: MoveAnalysis | null): void {
+  if (!move) {
+    const chess = new Chess();
+    analysisBoard.render({
+      pieces: piecesMap(chess),
+      orientation: "w",
+      selected: null,
+      legalTargets: new Set(),
+      lastMove: null,
+      hintSquares: new Set(),
+      wrongSquare: null,
+      checkSquare: null,
+    });
+    analysisMeta.textContent = "";
+    return;
+  }
+  const chess = new Chess(move.fenBefore);
+  const hintSquares = new Set<string>();
+  if (move.bestMoveUci) {
+    hintSquares.add(move.bestMoveUci.slice(0, 2));
+    hintSquares.add(move.bestMoveUci.slice(2, 4));
+  }
+  analysisBoard.render({
+    pieces: piecesMap(chess),
+    orientation: move.color,
+    selected: null,
+    legalTargets: new Set(),
+    lastMove: null,
+    hintSquares,
+    wrongSquare: move.uci.slice(2, 4),
+    checkSquare: checkSquare(chess),
+  });
+  const label = `${move.moveNumber}${move.color === "w" ? "." : "…"} ${move.san}`;
+  analysisStatus.textContent =
+    move.classification === "best"
+      ? `${label} — best move.`
+      : `${label} — ${move.classification}` +
+        (move.bestMoveSan ? `. Best was ${move.bestMoveSan} (highlighted).` : ".");
+  analysisStatus.dataset.kind =
+    move.classification === "blunder" || move.classification === "mistake"
+      ? "bad"
+      : move.classification === "best"
+        ? "good"
+        : "info";
+  analysisMeta.innerHTML =
+    `Eval after move: <strong>${formatEval(move.evalAfterCpWhite, move.mateAfterWhite)}</strong> · ` +
+    `winning chances ${Math.round(move.winBefore)}% → ${Math.round(move.winAfter)}%`;
+}
+
+function classificationBadge(move: MoveAnalysis): string {
+  const symbols: Record<string, string> = {
+    best: "★ best",
+    good: "good",
+    inaccuracy: "?! inaccuracy",
+    mistake: "? mistake",
+    blunder: "?? blunder",
+  };
+  return `<span class="badge badge-${move.classification}">${symbols[move.classification]}</span>`;
+}
+
+function renderAnalysisResults(analysis: GameAnalysis): void {
+  const results = document.querySelector<HTMLElement>("#analysis-results")!;
+  results.hidden = false;
+  const white = analysis.headers.White ?? "White";
+  const black = analysis.headers.Black ?? "Black";
+  const result = analysis.headers.Result ?? "";
+  document.querySelector("#analysis-title")!.textContent =
+    `${white} vs ${black}${result ? ` · ${result}` : ""}`;
+  const c = analysis.counts;
+  document.querySelector("#analysis-summary")!.innerHTML = `
+    <div class="analysis-summary-grid">
+      <div><span>${Math.round(analysis.accuracy.w)}%</span><label>${white} accuracy</label>
+        <small>${c.w.blunder} blunders · ${c.w.mistake} mistakes · ${c.w.inaccuracy} inaccuracies</small></div>
+      <div><span>${Math.round(analysis.accuracy.b)}%</span><label>${black} accuracy</label>
+        <small>${c.b.blunder} blunders · ${c.b.mistake} mistakes · ${c.b.inaccuracy} inaccuracies</small></div>
+    </div>`;
+  const list = document.querySelector<HTMLDivElement>("#move-list")!;
+  list.innerHTML = analysis.moves
+    .map(
+      (m) => `
+      <button type="button" class="move-row" data-ply="${m.ply}">
+        <span class="move-label">${m.moveNumber}${m.color === "w" ? "." : "…"} ${m.san}</span>
+        ${classificationBadge(m)}
+        <span class="move-eval">${formatEval(m.evalAfterCpWhite, m.mateAfterWhite)}</span>
+        ${m.bestMoveSan && m.classification !== "best" ? `<span class="move-best">best: ${m.bestMoveSan}</span>` : ""}
+      </button>`,
+    )
+    .join("");
+  list.querySelectorAll<HTMLButtonElement>(".move-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      list.querySelectorAll(".move-row").forEach((r) => r.classList.remove("active"));
+      row.classList.add("active");
+      renderAnalysisPreview(analysis.moves[Number(row.dataset.ply)]);
+    });
+  });
+  const firstMistake =
+    analysis.moves.find((m) => m.classification === "blunder") ??
+    analysis.moves.find((m) => m.classification === "mistake");
+  if (firstMistake) {
+    renderAnalysisPreview(firstMistake);
+    list.querySelector<HTMLElement>(`[data-ply="${firstMistake.ply}"]`)?.classList.add("active");
+  }
+  document.querySelector("#add-mistakes-status")!.textContent = "";
+}
+
+analyzeBtn.addEventListener("click", async () => {
+  if (analyzing) return;
+  const pgn = pgnInput.value.trim();
+  if (!pgn) {
+    analysisStatus.textContent = "Paste a PGN first — or load the sample game.";
+    analysisStatus.dataset.kind = "bad";
+    return;
+  }
+  analyzing = true;
+  analyzeBtn.disabled = true;
+  analysisProgress.hidden = false;
+  analysisProgress.value = 0;
+  analysisStatus.textContent = "Loading Stockfish…";
+  analysisStatus.dataset.kind = "info";
+  try {
+    const depth = Number(document.querySelector<HTMLSelectElement>("#depth-select")!.value);
+    lastAnalysis = await analyzeGame(pgn, {
+      depth,
+      engine,
+      onProgress: (done, total) => {
+        analysisProgress.value = Math.round((done / total) * 100);
+        analysisStatus.textContent = `Analyzing… position ${done} of ${total}`;
+      },
+    });
+    renderAnalysisResults(lastAnalysis);
+    analysisStatus.textContent = "Analysis complete — click any move to inspect it.";
+    analysisStatus.dataset.kind = "good";
+  } catch (err) {
+    analysisStatus.textContent =
+      err instanceof Error ? `Could not analyze: ${err.message}` : "Could not analyze that PGN.";
+    analysisStatus.dataset.kind = "bad";
+  } finally {
+    analyzing = false;
+    analyzeBtn.disabled = false;
+    analysisProgress.hidden = true;
+  }
+});
+
+document.querySelector("#add-mistakes-btn")!.addEventListener("click", () => {
+  if (!lastAnalysis) return;
+  const colorFilter = document.querySelector<HTMLSelectElement>("#mistake-color")!.value;
+  const candidates = lastAnalysis.moves.filter(
+    (m) =>
+      (m.classification === "mistake" || m.classification === "blunder") &&
+      (colorFilter === "both" || m.color === colorFilter),
+  );
+  let added = 0;
+  let skipped = 0;
+  for (const move of candidates) {
+    const puzzle = mistakeToPuzzle(move, progress.rating);
+    if (!puzzle || progress.review.some((r) => r.puzzleId === puzzle.id)) {
+      skipped++;
+      continue;
+    }
+    queueForReview(puzzle);
+    added++;
+  }
+  save();
+  renderStats();
+  document.querySelector("#add-mistakes-status")!.textContent =
+    added > 0
+      ? `Added ${added} personal puzzle${added === 1 ? "" : "s"} to your review queue` +
+        (skipped ? ` (${skipped} already queued or unusable)` : "") +
+        `. Find them under Puzzles → Review queue.`
+      : "Nothing added — those mistakes are already in your review queue.";
+});
+
 renderStats();
 renderOnlineStatus();
+renderDashboard();
 void (async () => {
   cachedApiPuzzles = await loadCachedPuzzles();
   renderOnlineStatus();
-  await startNextPuzzle();
+  void ensureFreshPuzzles();
 })();

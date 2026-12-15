@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.local
 .DS_Store
+# Fetched at build time by scripts/fetch-engine.mjs (binary, not snapshot-pushable)
+public/engine/*.wasm

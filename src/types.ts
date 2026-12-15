@@ -5,7 +5,7 @@ export interface Puzzle {
   moves: string[];
   rating: number;
   themes: string[];
-  source?: "bundled" | "lichess-api";
+  source?: "bundled" | "lichess-api" | "own-game";
 }
 
 export type BandId = "beginner" | "easy" | "medium" | "hard" | "expert";

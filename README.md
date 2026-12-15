@@ -1,7 +1,9 @@
 # Infinite Chess Puzzles
 
-Endless chess puzzles at your level — a static site with no account and no
-server. Your rating, stats and review queue live in your browser.
+Endless chess puzzles at your level, plus analysis of your own games — a
+static site with no account and no server. A simple dashboard lets you jump
+into puzzles or upload a game to analyze. Your rating, stats and review
+queue live in your browser.
 
 **Play:** https://codingmaster4217.github.io/infinite-chess-puzzles/
 
@@ -26,11 +28,15 @@ server. Your rating, stats and review queue live in your browser.
 - **Click or drag** to move, keyboard navigation with arrow keys + Enter,
   promotion picker, board themes, optional sound.
 - **Export/import progress** as JSON for backup or moving between devices.
+- **Own-game analysis (V1.1)** — paste or upload a PGN (or try the built-in
+  sample, Morphy's Opera Game) and Stockfish 19 analyzes it entirely in your
+  browser: per-player accuracy, best/good/inaccuracy/mistake/blunder
+  classification by winning-chances lost, click any move to see the position
+  and the engine's best move, and add your mistakes to the review queue as
+  personal puzzles. Your games never leave your device.
 
 ## Roadmap
 
-- **V1.1 — own-game analysis:** paste/upload a PGN, analyse it locally with an
-  in-browser engine, and turn your blunders into personal puzzles.
 - **V2 — training hub:** daily plan, weakness dashboard, concept cards,
   coordinates/notation drills, endgame trainer.
 - **V3 — opening repertoire trainer.**
@@ -56,11 +62,18 @@ python3 scripts/build_puzzle_packs.py
 
 TypeScript + Vite + [chess.js](https://github.com/jhlywa/chess.js), custom
 board UI, `localStorage` persistence behind a small storage interface (so a
-future desktop build can swap in SQLite). Deployed to GitHub Pages by GitHub
-Actions on every push to `main`.
+future desktop build can swap in SQLite). Game analysis uses the
+[Stockfish.js](https://github.com/nmrugg/stockfish.js) 19 lite single-threaded
+WebAssembly build in a Web Worker — see `public/engine/NOTICE.md`. The engine
+`.wasm` is fetched at build time by `scripts/fetch-engine.mjs` (pinned
+version, SHA-256 verified) because snapshot pushes cannot carry binaries.
+Deployed to GitHub Pages by GitHub Actions on every push to `main`.
 
 ## Credits & licence
 
 - Puzzle data: Lichess puzzle database, released under **CC0**.
 - Piece set: Cburnett by Colin M. L. Burnett.
-- Code licence: to be decided.
+- Engine: Stockfish © its contributors, WebAssembly port Stockfish.js
+  © Chess.com, LLC — **GPLv3**, used unmodified; full licence in
+  `public/engine/Copying.txt`, source links in `public/engine/NOTICE.md`.
+- Site code licence: to be decided.
