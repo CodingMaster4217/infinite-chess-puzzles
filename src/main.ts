@@ -832,9 +832,11 @@ function renderDashboard(): void {
   reviewDashBtn.hidden = progress.review.length === 0;
   reviewDashBtn.textContent = `Review due puzzles (${due} due)`;
   const ownCount = progress.review.filter((r) => r.puzzle?.source === "own-game").length;
-  document.querySelector("#dash-analyze-stats")!.textContent = ownCount
-    ? `${ownCount} puzzle${ownCount === 1 ? "" : "s"} from your own games in the review queue.`
-    : "No games analyzed yet — the sample game (Morphy's Opera Game) takes under a minute.";
+  document.querySelector("#dash-analyze-stats")!.textContent =
+    progress.gamesAnalyzed > 0
+      ? `${progress.gamesAnalyzed} game${progress.gamesAnalyzed === 1 ? "" : "s"} analyzed · ` +
+        `${ownCount} puzzle${ownCount === 1 ? "" : "s"} from your games in the review queue.`
+      : "No games analyzed yet — try the sample game (Legal's Mate trap).";
 }
 
 document.querySelectorAll<HTMLButtonElement>(".view-nav button").forEach((btn) => {
@@ -867,7 +869,7 @@ const analysisProgress = document.querySelector<HTMLProgressElement>("#analysis-
 
 function loadSamplePgn(): void {
   pgnInput.value = SAMPLE_PGN;
-  analysisStatus.textContent = "Sample loaded: Morphy's Opera Game (1858). Hit Analyze.";
+  analysisStatus.textContent = "Sample loaded: Legal's Mate trap — spot the blunder. Hit Analyze.";
   analysisStatus.dataset.kind = "info";
 }
 
@@ -1012,6 +1014,8 @@ analyzeBtn.addEventListener("click", async () => {
         analysisStatus.textContent = `Analyzing… position ${done} of ${total}`;
       },
     });
+    progress.gamesAnalyzed += 1;
+    save();
     renderAnalysisResults(lastAnalysis);
     analysisStatus.textContent = "Analysis complete — click any move to inspect it.";
     analysisStatus.dataset.kind = "good";
@@ -1048,11 +1052,14 @@ document.querySelector("#add-mistakes-btn")!.addEventListener("click", () => {
   save();
   renderStats();
   document.querySelector("#add-mistakes-status")!.textContent =
-    added > 0
-      ? `Added ${added} personal puzzle${added === 1 ? "" : "s"} to your review queue` +
-        (skipped ? ` (${skipped} already queued or unusable)` : "") +
-        `. Find them under Puzzles → Review queue.`
-      : "Nothing added — those mistakes are already in your review queue.";
+    candidates.length === 0
+      ? "No mistakes or blunders in this game for that side — nothing to queue. " +
+        "Inaccuracies don't become puzzles."
+      : added > 0
+        ? `Added ${added} personal puzzle${added === 1 ? "" : "s"} to your review queue` +
+          (skipped ? ` (${skipped} already queued or unusable)` : "") +
+          `. Find them under Puzzles → Review queue.`
+        : "Nothing added — those mistakes are already in your review queue.";
 });
 
 renderStats();

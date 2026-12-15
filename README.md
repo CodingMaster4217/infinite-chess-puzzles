@@ -29,7 +29,7 @@ queue live in your browser.
   promotion picker, board themes, optional sound.
 - **Export/import progress** as JSON for backup or moving between devices.
 - **Own-game analysis (V1.1)** — paste or upload a PGN (or try the built-in
-  sample, Morphy's Opera Game) and Stockfish 19 analyzes it entirely in your
+  sample, Legal's Mate trap) and Stockfish 19 analyzes it entirely in your
   browser: per-player accuracy, best/good/inaccuracy/mistake/blunder
   classification by winning-chances lost, click any move to see the position
   and the engine's best move, and add your mistakes to the review queue as

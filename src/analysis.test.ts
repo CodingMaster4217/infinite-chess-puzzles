@@ -16,10 +16,10 @@ import {
 describe("parsePgn", () => {
   it("parses the sample game with headers and positions", () => {
     const parsed = parsePgn(SAMPLE_PGN);
-    expect(parsed.headers.White).toBe("Paul Morphy");
-    expect(parsed.moves).toHaveLength(33);
-    expect(parsed.fens).toHaveLength(34);
-    expect(parsed.moves[32].san).toBe("Rd8#");
+    expect(parsed.headers.White).toBe("Legal de Kermeur");
+    expect(parsed.moves).toHaveLength(13);
+    expect(parsed.fens).toHaveLength(14);
+    expect(parsed.moves[12].san).toBe("Nd5#");
   });
 
   it("rejects empty PGN", () => {

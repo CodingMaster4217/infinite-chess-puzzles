@@ -67,6 +67,7 @@ export function sanitizeProgress(value: unknown): Progress {
             !!h && typeof h === "object" && typeof h.t === "number" && typeof h.rating === "number",
         )
       : [],
+    gamesAnalyzed: finiteOr(v.gamesAnalyzed, 0),
     settings: {
       sound: v.settings?.sound !== false,
       boardTheme: typeof v.settings?.boardTheme === "string" ? v.settings.boardTheme : "green",

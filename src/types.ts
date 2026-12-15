@@ -56,6 +56,7 @@ export interface Progress {
   review: ReviewItem[];
   themeStats: Record<string, ThemeStat>;
   ratingHistory: { t: number; rating: number }[];
+  gamesAnalyzed: number;
   settings: {
     sound: boolean;
     boardTheme: string;
@@ -75,6 +76,7 @@ export function defaultProgress(): Progress {
     review: [],
     themeStats: {},
     ratingHistory: [],
+    gamesAnalyzed: 0,
     settings: { sound: true, boardTheme: "green", onlinePuzzles: true },
   };
 }
