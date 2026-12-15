@@ -879,7 +879,9 @@ function renderDashboard(): void {
   document.querySelector("#dash-next-step")!.textContent =
     due > 0
       ? `Next step: ${due} review puzzle${due === 1 ? " is" : "s are"} due — clear ${due === 1 ? "it" : "them"} first.`
-      : attempts === 0
+      : progress.review.length > 0
+        ? `Next step: ${progress.review.length} review puzzle${progress.review.length === 1 ? "" : "s"} queued for spaced review — solve a few fresh puzzles meanwhile.`
+        : attempts === 0
         ? "Next step: solve your first puzzle, or analyze the sample game to see how it works."
         : progress.gamesAnalyzed === 0
           ? "Next step: analyze one of your games and queue your mistakes as puzzles."
