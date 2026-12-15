@@ -1099,7 +1099,7 @@ function playResultText(): string | null {
 function showGameOver(title: string, reason: string): void {
   document.querySelector("#play-result-title")!.textContent = title;
   document.querySelector("#play-result-reason")!.textContent =
-    `${reason} Game length: ${Math.ceil(playChess.history().length / 2)} moves.`;
+    `${reason} Game length: ${Math.ceil(playChess.history().length / 2)} move${playChess.history().length > 2 ? "s" : ""}.`;
   document.querySelector<HTMLElement>("#play-game-over")!.hidden = false;
 }
 function hideGameOver(): void {
