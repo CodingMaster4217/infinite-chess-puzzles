@@ -20,6 +20,7 @@ import {
   type GameAnalysis,
   type MoveAnalysis,
 } from "./analysis";
+import { BOT_LEVELS, pickBotMove, PlayEngine, type BotLevel } from "./play";
 import "./style.css";
 
 const store: ProgressStore = new LocalStorageProgressStore();
@@ -126,6 +127,7 @@ app.innerHTML = `
     <button type="button" data-view="dashboard" class="active">Dashboard</button>
     <button type="button" data-view="puzzles">Puzzles</button>
     <button type="button" data-view="analyze">Analyze my games</button>
+    <button type="button" data-view="play">Play vs bot</button>
   </nav>
 
   <main class="dashboard" id="view-dashboard">
@@ -140,6 +142,7 @@ app.innerHTML = `
       <div class="dash-actions">
         <button type="button" class="primary" id="dash-start-puzzles">Start puzzles →</button>
         <button type="button" id="dash-start-analyze">Analyze my game →</button>
+        <button type="button" id="dash-start-play">Play vs bot →</button>
       </div>
     </section>
 
@@ -172,11 +175,21 @@ app.innerHTML = `
     </section>
 
     <section class="dash-card">
+      <h2>🤖 Play vs bot page</h2>
+      <p>Play a full game against Stockfish at five strengths — Beginner (800),
+      Intermediate (1350), Advanced (1950), Master (2500), and Magnus Carlsen
+      (maximum Stockfish). Afterwards, send the game to the Analyze page and
+      turn your mistakes into review puzzles.</p>
+      <p class="dash-stats" id="dash-play-stats"></p>
+    </section>
+
+    <section class="dash-card">
       <h2>How it works</h2>
       <ol class="dash-steps">
         <li><strong>Solve</strong> puzzles at your level; your rating adapts as you go.</li>
         <li><strong>Review</strong> the ones you miss on a spaced schedule (1–75 days).</li>
         <li><strong>Analyze</strong> your games and queue your own mistakes the same way.</li>
+        <li><strong>Play</strong> the bot at your level, then analyze that game too.</li>
       </ol>
     </section>
 
@@ -313,11 +326,55 @@ app.innerHTML = `
     </aside>
   </main>
 
+  <main class="layout" id="view-play" hidden>
+    <section class="board-wrap">
+      <div class="board-status" id="play-status" role="status" aria-live="polite">Pick a level and start a game.</div>
+      <div id="play-board" class="board theme-green" aria-label="Play board"></div>
+      <div class="board-meta" id="play-meta"></div>
+    </section>
+    <aside class="panel">
+      <section class="analyze-box">
+        <h2>Play vs bot</h2>
+        <label>
+          Bot level
+          <select id="bot-level">
+            ${BOT_LEVELS.map((l) => `<option value="${l.id}">${l.label}${l.rating ? ` (${l.rating})` : " (max Stockfish)"}</option>`).join("")}
+          </select>
+        </label>
+        <p class="fine-print" id="bot-blurb"></p>
+        <label>
+          Play as
+          <select id="play-color">
+            <option value="w">White</option>
+            <option value="b">Black</option>
+            <option value="random">Random</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" class="primary" id="play-new-btn">New game</button>
+          <button type="button" id="play-takeback-btn">Take back</button>
+          <button type="button" id="play-resign-btn">Resign</button>
+        </div>
+        <div class="actions" id="play-after" hidden>
+          <button type="button" class="primary" id="play-analyze-btn">Analyze this game →</button>
+          <button type="button" id="play-rematch-btn">Rematch</button>
+        </div>
+        <p class="fine-print">The bot is Stockfish 19 running in your browser.
+        Weaker levels use lower skill, shallower search, and occasional
+        suboptimal moves, so ratings are approximate.</p>
+      </section>
+      <section class="analyze-results">
+        <h2>Moves</h2>
+        <div class="play-moves" id="play-moves">No moves yet.</div>
+      </section>
+    </aside>
+  </main>
+
   <footer class="site-footer">
     <p>
       Puzzles from the <a href="https://database.lichess.org/#puzzles" rel="noopener">Lichess puzzle database</a>
       (CC0), plus fresh puzzles fetched from the Lichess API when online mode is on.
-      Piece set: Cburnett. Game analysis by
+      Piece set: Cburnett. Game analysis and bot play by
       <a href="engine/NOTICE.md" rel="noopener">Stockfish 19</a> (GPLv3), running locally.
       Built with TypeScript, Vite and chess.js.
     </p>
@@ -773,6 +830,7 @@ boardThemeSelect.addEventListener("change", () => {
   progress.settings.boardTheme = boardThemeSelect.value;
   boardEl.className = `board theme-${boardThemeSelect.value}`;
   analysisBoardEl.className = `board theme-${boardThemeSelect.value}`;
+  playBoardEl.className = `board theme-${boardThemeSelect.value}`;
   save();
 });
 
@@ -833,7 +891,7 @@ document.querySelector("#reset-btn")!.addEventListener("click", () => {
 
 // --- Views: dashboard / puzzles / analyze ---
 
-type View = "dashboard" | "puzzles" | "analyze";
+type View = "dashboard" | "puzzles" | "analyze" | "play";
 let puzzleStarted = false;
 
 const analysisBoardEl = document.querySelector<HTMLDivElement>("#analysis-board")!;
@@ -849,7 +907,7 @@ function showView(view: View, updateHash = true): void {
     history.replaceState(null, "", `#/${view}`);
   }
   window.scrollTo({ top: 0 });
-  for (const name of ["dashboard", "puzzles", "analyze"] as View[]) {
+  for (const name of ["dashboard", "puzzles", "analyze", "play"] as View[]) {
     document.querySelector<HTMLElement>(`#view-${name}`)!.hidden = name !== view;
   }
   document.querySelectorAll<HTMLButtonElement>(".view-nav button").forEach((btn) => {
@@ -861,6 +919,10 @@ function showView(view: View, updateHash = true): void {
     void startNextPuzzle();
   }
   if (view === "analyze" && !lastAnalysis) renderAnalysisPreview(null);
+  if (view === "play" && !playStarted) {
+    playStarted = true;
+    startPlayGame();
+  }
 }
 
 function renderDashboard(): void {
@@ -886,6 +948,8 @@ function renderDashboard(): void {
         : progress.gamesAnalyzed === 0
           ? "Next step: analyze one of your games and queue your mistakes as puzzles."
           : "Next step: keep the streak going with a few puzzles at your rating.";
+  document.querySelector("#dash-play-stats")!.textContent =
+    "No clock, take-backs allowed — finish a game and analyze it in one click.";
   document.querySelector("#dash-puzzle-stats")!.textContent =
     `${progress.seen.length} puzzles seen · ${progress.review.length} in review queue (${due} due)`;
   const reviewDashBtn = document.querySelector<HTMLButtonElement>("#dash-review")!;
@@ -910,9 +974,229 @@ document.querySelector("#dash-review")!.addEventListener("click", () => {
   showView("puzzles");
 });
 document.querySelector("#dash-start-analyze")!.addEventListener("click", () => showView("analyze"));
+document.querySelector("#dash-start-play")!.addEventListener("click", () => showView("play"));
 document.querySelector("#dash-sample")!.addEventListener("click", () => {
   showView("analyze");
   loadSamplePgn();
+});
+
+
+// --- Play vs bot ---
+
+const playEngine = new PlayEngine();
+let playStarted = false;
+let playChess = new Chess();
+let playPlayerColor: "w" | "b" = "w";
+let playLevel: BotLevel = BOT_LEVELS[1];
+let playSelected: string | null = null;
+let playLastMove: { from: string; to: string } | null = null;
+let playThinking = false;
+let playOver = false;
+let playGeneration = 0;
+
+const playBoardEl = document.querySelector<HTMLDivElement>("#play-board")!;
+playBoardEl.className = `board theme-${progress.settings.boardTheme}`;
+const playStatusEl = document.querySelector<HTMLDivElement>("#play-status")!;
+const playMetaEl = document.querySelector<HTMLDivElement>("#play-meta")!;
+const playMovesEl = document.querySelector<HTMLDivElement>("#play-moves")!;
+const botLevelSelect = document.querySelector<HTMLSelectElement>("#bot-level")!;
+const playColorSelect = document.querySelector<HTMLSelectElement>("#play-color")!;
+botLevelSelect.value = playLevel.id;
+
+const playBoard = new BoardView(playBoardEl, {
+  canSelect: (sq) =>
+    !playOver && !playThinking && playChess.turn() === playPlayerColor &&
+    playChess.get(sq as Square)?.color === playPlayerColor,
+  onSquare: (sq) => handlePlaySquare(sq),
+  onDrop: (from, to) => attemptPlayMove(from, to),
+});
+
+function playResultText(): string | null {
+  if (playChess.isCheckmate()) {
+    return playChess.turn() === playPlayerColor
+      ? `Checkmate — ${playLevel.label} wins.`
+      : "Checkmate — you win! 🎉";
+  }
+  if (playChess.isStalemate()) return "Stalemate — draw.";
+  if (playChess.isDraw()) return "Draw.";
+  if (playChess.isThreefoldRepetition()) return "Draw by repetition.";
+  if (playChess.isInsufficientMaterial()) return "Draw — insufficient material.";
+  return null;
+}
+
+function renderPlay(): void {
+  const legalTargets = new Set<string>();
+  if (playSelected && !playOver && !playThinking) {
+    for (const m of playChess.moves({ square: playSelected as Square, verbose: true })) {
+      legalTargets.add(m.to);
+    }
+  }
+  playBoard.render({
+    pieces: piecesMap(playChess),
+    orientation: playPlayerColor,
+    selected: playSelected,
+    legalTargets,
+    lastMove: playLastMove,
+    hintSquares: new Set(),
+    wrongSquare: null,
+    checkSquare: checkSquare(playChess),
+  });
+  const result = playResultText();
+  playStatusEl.textContent = playOver
+    ? (result ?? playStatusEl.textContent)
+    : playThinking
+      ? `${playLevel.label} is thinking…`
+      : playChess.turn() === playPlayerColor
+        ? `Your move (${playPlayerColor === "w" ? "White" : "Black"})${playChess.inCheck() ? " — you're in check!" : ""}`
+        : `${playLevel.label} to move…`;
+  playMetaEl.innerHTML =
+    `You (${playPlayerColor === "w" ? "White" : "Black"}) vs <strong>${playLevel.label}</strong>` +
+    (playLevel.rating ? ` · ~${playLevel.rating}` : " · max Stockfish");
+  const history = playChess.history();
+  if (history.length === 0) {
+    playMovesEl.textContent = "No moves yet.";
+  } else {
+    const rows: string[] = [];
+    for (let i = 0; i < history.length; i += 2) {
+      rows.push(`${i / 2 + 1}. ${history[i]}${history[i + 1] ? ` ${history[i + 1]}` : ""}`);
+    }
+    playMovesEl.textContent = rows.join("  ");
+  }
+  document.querySelector<HTMLElement>("#play-after")!.hidden = !playOver;
+  document.querySelector<HTMLButtonElement>("#play-resign-btn")!.disabled = playOver;
+  document.querySelector<HTMLButtonElement>("#play-takeback-btn")!.disabled =
+    playOver || playThinking || history.length === 0;
+}
+
+function finishPlayIfOver(): boolean {
+  if (!playResultText()) return false;
+  playOver = true;
+  playThinking = false;
+  renderPlay();
+  return true;
+}
+
+async function botMove(): Promise<void> {
+  const generation = playGeneration;
+  playThinking = true;
+  renderPlay();
+  try {
+    const candidates = await playEngine.candidatesFor(playChess.fen(), playLevel);
+    if (generation !== playGeneration || playOver) return;
+    const legal = playChess.moves({ verbose: true }).map(
+      (m) => `${m.from}${m.to}${m.promotion ?? ""}`,
+    );
+    const uci = pickBotMove(candidates, playLevel, legal);
+    const move = playChess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci[4] as Move["promotion"],
+    });
+    playLastMove = { from: move.from, to: move.to };
+    playSelected = null;
+    playSound(move.captured ? "capture" : playChess.inCheck() ? "check" : "move");
+  } catch {
+    if (generation === playGeneration) {
+      playStatusEl.textContent = "The bot engine failed to start — try New game.";
+    }
+  } finally {
+    if (generation === playGeneration) {
+      playThinking = false;
+      if (!finishPlayIfOver()) renderPlay();
+    }
+  }
+}
+
+function startPlayGame(): void {
+  playGeneration++;
+  playEngine.stop();
+  playLevel = BOT_LEVELS.find((l) => l.id === botLevelSelect.value) ?? BOT_LEVELS[1];
+  const colorChoice = playColorSelect.value;
+  playPlayerColor =
+    colorChoice === "random" ? (Math.random() < 0.5 ? "w" : "b") : (colorChoice as "w" | "b");
+  playChess = new Chess();
+  playSelected = null;
+  playLastMove = null;
+  playThinking = false;
+  playOver = false;
+  document.querySelector("#bot-blurb")!.textContent = playLevel.blurb;
+  renderPlay();
+  if (playPlayerColor === "b") void botMove();
+}
+
+function handlePlaySquare(sq: string): void {
+  if (playOver || playThinking || playChess.turn() !== playPlayerColor) return;
+  if (playSelected && sq !== playSelected) {
+    attemptPlayMove(playSelected, sq);
+    return;
+  }
+  playSelected =
+    playChess.get(sq as Square)?.color === playPlayerColor
+      ? (playSelected === sq ? null : sq)
+      : null;
+  renderPlay();
+}
+
+function attemptPlayMove(from: string, to: string): void {
+  if (playOver || playThinking || playChess.turn() !== playPlayerColor) return;
+  const legal = playChess.moves({ square: from as Square, verbose: true })
+    .filter((m) => m.to === to);
+  if (legal.length === 0) {
+    playSelected =
+      playChess.get(to as Square)?.color === playPlayerColor ? to : null;
+    renderPlay();
+    return;
+  }
+  const doMove = (promotion?: string) => {
+    const move = playChess.move({ from, to, promotion: promotion as Move["promotion"] });
+    playLastMove = { from: move.from, to: move.to };
+    playSelected = null;
+    playSound(move.captured ? "capture" : playChess.inCheck() ? "check" : "move");
+    if (!finishPlayIfOver()) {
+      renderPlay();
+      void botMove();
+    }
+  };
+  if (legal.some((m) => m.promotion)) {
+    showPromotionPicker(playPlayerColor, (piece) => doMove(piece));
+  } else {
+    doMove();
+  }
+}
+
+botLevelSelect.addEventListener("change", () => {
+  const lvl = BOT_LEVELS.find((l) => l.id === botLevelSelect.value);
+  if (lvl) document.querySelector("#bot-blurb")!.textContent = lvl.blurb;
+});
+document.querySelector("#bot-blurb")!.textContent = playLevel.blurb;
+document.querySelector("#play-new-btn")!.addEventListener("click", startPlayGame);
+document.querySelector("#play-rematch-btn")!.addEventListener("click", startPlayGame);
+document.querySelector("#play-resign-btn")!.addEventListener("click", () => {
+  if (playOver) return;
+  playGeneration++;
+  playEngine.stop();
+  playOver = true;
+  playThinking = false;
+  renderPlay();
+  playStatusEl.textContent = `You resigned — ${playLevel.label} wins. Analyze the game to find where it turned.`;
+});
+document.querySelector("#play-takeback-btn")!.addEventListener("click", () => {
+  if (playOver || playThinking) return;
+  // Undo bot + player move so it's the player's turn again.
+  playChess.undo();
+  if (playChess.turn() !== playPlayerColor) playChess.undo();
+  const history = playChess.history({ verbose: true });
+  const last = history[history.length - 1];
+  playLastMove = last ? { from: last.from, to: last.to } : null;
+  playSelected = null;
+  renderPlay();
+});
+document.querySelector("#play-analyze-btn")!.addEventListener("click", () => {
+  playChess.setHeader("White", playPlayerColor === "w" ? "You" : playLevel.label);
+  playChess.setHeader("Black", playPlayerColor === "b" ? "You" : playLevel.label);
+  showView("analyze");
+  pgnInput.value = playChess.pgn();
+  analysisStatus.textContent = "Your bot game is loaded — press Analyze with Stockfish.";
 });
 
 // --- Own-game analysis ---
@@ -1124,12 +1408,12 @@ document.querySelector("#add-mistakes-btn")!.addEventListener("click", () => {
 
 renderStats();
 renderOnlineStatus();
-const initialView = (["puzzles", "analyze"] as View[]).find(
+const initialView = (["puzzles", "analyze", "play"] as View[]).find(
   (v) => window.location.hash === `#/${v}`,
 );
 showView(initialView ?? "dashboard", false);
 window.addEventListener("hashchange", () => {
-  const view = (["dashboard", "puzzles", "analyze"] as View[]).find(
+  const view = (["dashboard", "puzzles", "analyze", "play"] as View[]).find(
     (v) => window.location.hash === `#/${v}`,
   );
   if (view) showView(view, false);

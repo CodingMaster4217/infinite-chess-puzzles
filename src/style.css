@@ -636,3 +636,10 @@ button.danger {
 .dash-steps strong {
   color: var(--text);
 }
+
+.play-moves {
+  color: var(--muted);
+  line-height: 1.7;
+  font-size: 0.95rem;
+  word-break: break-word;
+}

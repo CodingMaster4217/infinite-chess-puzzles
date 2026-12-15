@@ -1,6 +1,6 @@
 # Infinite Chess Puzzles
 
-Endless chess puzzles at your level, plus analysis of your own games — a
+Endless chess puzzles at your level, analysis of your own games, and games against a bot — a
 static site with no account and no server. A simple dashboard lets you jump
 into puzzles or upload a game to analyze. Your rating, stats and review
 queue live in your browser.
@@ -34,6 +34,13 @@ queue live in your browser.
   classification by winning-chances lost, click any move to see the position
   and the engine's best move, and add your mistakes to the review queue as
   personal puzzles. Your games never leave your device.
+
+- **Play vs bot** — full games against Stockfish at five strengths:
+  Beginner (~800), Intermediate (~1350), Advanced (~1950), Master (~2500),
+  and Magnus Carlsen (maximum Stockfish). Play White, Black, or random;
+  take-backs and resign included, and a finished game can be sent straight
+  to the Analyze page. Weaker levels use lower engine skill, shallower
+  search, and occasional suboptimal moves, so ratings are approximate.
 
 ## Roadmap
 
