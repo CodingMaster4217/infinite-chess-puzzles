@@ -129,26 +129,65 @@ app.innerHTML = `
   </nav>
 
   <main class="dashboard" id="view-dashboard">
-    <section class="dash-card">
-      <h2>♞ Puzzles</h2>
-      <p>Endless tactics at your level — bundled packs plus fresh Lichess puzzles,
-      adaptive rating, themes, and a spaced-repetition review queue for the ones you miss.</p>
-      <p class="dash-stats" id="dash-puzzle-stats"></p>
+    <section class="dash-hero">
+      <h2>Train tactics. Learn from your own games.</h2>
+      <p>
+        Infinite Chess Puzzles is a free chess trainer that runs entirely in your
+        browser — no account, no server. Solve endless tactics matched to your
+        rating, then analyze your own games with Stockfish and turn your mistakes
+        into puzzles that come back until you stop making them.
+      </p>
       <div class="dash-actions">
         <button type="button" class="primary" id="dash-start-puzzles">Start puzzles →</button>
-        <button type="button" id="dash-review" hidden>Review due puzzles</button>
+        <button type="button" id="dash-start-analyze">Analyze my game →</button>
       </div>
     </section>
-    <section class="dash-card">
-      <h2>🔍 Analyze my games</h2>
-      <p>Paste or upload a PGN and Stockfish analyzes it right here in your browser —
-      nothing is uploaded. See your accuracy, find blunders and mistakes, and turn
-      them into personal puzzles in your review queue.</p>
-      <p class="dash-stats" id="dash-analyze-stats"></p>
+
+    <section class="dash-snapshot" aria-label="Your training snapshot">
+      <h2>Your training</h2>
+      <div class="stats" id="dash-snapshot-stats"></div>
+      <p class="dash-stats" id="dash-next-step"></p>
       <div class="dash-actions">
-        <button type="button" class="primary" id="dash-start-analyze">Analyze a game →</button>
+        <button type="button" id="dash-review" hidden>Review due puzzles</button>
         <button type="button" id="dash-sample">Try the sample game</button>
       </div>
+    </section>
+
+    <section class="dash-card">
+      <h2>♞ Puzzles page</h2>
+      <p>6,000 bundled Lichess puzzles plus fresh ones fetched online, served near
+      your adaptive rating or in a fixed band. Filter by theme — mates, forks,
+      pins, sacrifices, endgames and more. Miss one and it joins your
+      spaced-repetition review queue.</p>
+      <p class="dash-stats" id="dash-puzzle-stats"></p>
+    </section>
+
+    <section class="dash-card">
+      <h2>🔍 Analyze page</h2>
+      <p>Paste or upload a PGN and Stockfish 19 analyzes it locally — your games
+      never leave this browser. See accuracy for both players, every move
+      classified from best to blunder, and add your mistakes to the review
+      queue as personal puzzles.</p>
+      <p class="dash-stats" id="dash-analyze-stats"></p>
+    </section>
+
+    <section class="dash-card">
+      <h2>How it works</h2>
+      <ol class="dash-steps">
+        <li><strong>Solve</strong> puzzles at your level; your rating adapts as you go.</li>
+        <li><strong>Review</strong> the ones you miss on a spaced schedule (1–75 days).</li>
+        <li><strong>Analyze</strong> your games and queue your own mistakes the same way.</li>
+      </ol>
+    </section>
+
+    <section class="dash-card">
+      <h2>Good to know</h2>
+      <ul class="dash-list">
+        <li>No account — rating, stats and review queue are saved in this browser only.</li>
+        <li>Export your progress from Puzzles → Settings before clearing site data or switching devices.</li>
+        <li>Click or drag pieces, or play by keyboard (arrow keys + Enter).</li>
+        <li>Fresh online puzzles can be turned off in Settings; the bundled packs work offline after load.</li>
+      </ul>
     </section>
   </main>
 
@@ -805,7 +844,11 @@ const analysisBoard = new BoardView(analysisBoardEl, {
   onDrop: () => undefined,
 });
 
-function showView(view: View): void {
+function showView(view: View, updateHash = true): void {
+  if (updateHash && window.location.hash !== `#/${view}`) {
+    history.replaceState(null, "", `#/${view}`);
+  }
+  window.scrollTo({ top: 0 });
   for (const name of ["dashboard", "puzzles", "analyze"] as View[]) {
     document.querySelector<HTMLElement>(`#view-${name}`)!.hidden = name !== view;
   }
@@ -825,9 +868,24 @@ function renderDashboard(): void {
   const due = progress.review.filter((r) => r.dueAt <= now).length;
   const attempts = progress.solved + progress.failed;
   const accuracy = attempts ? Math.round((progress.solved / attempts) * 100) : 0;
+  document.querySelector("#dash-snapshot-stats")!.innerHTML = `
+    <div><span>${progress.rating}</span><label>rating</label></div>
+    <div><span>${progress.solved}</span><label>solved</label></div>
+    <div><span>${accuracy}%</span><label>accuracy</label></div>
+    <div><span>${progress.streak}</span><label>streak</label></div>
+    <div><span>${due}</span><label>reviews due</label></div>
+    <div><span>${progress.gamesAnalyzed}</span><label>games analyzed</label></div>
+  `;
+  document.querySelector("#dash-next-step")!.textContent =
+    due > 0
+      ? `Next step: ${due} review puzzle${due === 1 ? " is" : "s are"} due — clear ${due === 1 ? "it" : "them"} first.`
+      : attempts === 0
+        ? "Next step: solve your first puzzle, or analyze the sample game to see how it works."
+        : progress.gamesAnalyzed === 0
+          ? "Next step: analyze one of your games and queue your mistakes as puzzles."
+          : "Next step: keep the streak going with a few puzzles at your rating.";
   document.querySelector("#dash-puzzle-stats")!.textContent =
-    `Rating ${progress.rating} · ${progress.solved} solved · ${accuracy}% accuracy · ` +
-    `${progress.review.length} in review queue (${due} due)`;
+    `${progress.seen.length} puzzles seen · ${progress.review.length} in review queue (${due} due)`;
   const reviewDashBtn = document.querySelector<HTMLButtonElement>("#dash-review")!;
   reviewDashBtn.hidden = progress.review.length === 0;
   reviewDashBtn.textContent = `Review due puzzles (${due} due)`;
@@ -1064,7 +1122,16 @@ document.querySelector("#add-mistakes-btn")!.addEventListener("click", () => {
 
 renderStats();
 renderOnlineStatus();
-renderDashboard();
+const initialView = (["puzzles", "analyze"] as View[]).find(
+  (v) => window.location.hash === `#/${v}`,
+);
+showView(initialView ?? "dashboard", false);
+window.addEventListener("hashchange", () => {
+  const view = (["dashboard", "puzzles", "analyze"] as View[]).find(
+    (v) => window.location.hash === `#/${v}`,
+  );
+  if (view) showView(view, false);
+});
 void (async () => {
   cachedApiPuzzles = await loadCachedPuzzles();
   renderOnlineStatus();

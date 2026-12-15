@@ -583,3 +583,56 @@ button.danger {
   color: #fff;
   background: var(--bad);
 }
+
+.dash-hero,
+.dash-snapshot {
+  grid-column: 1 / -1;
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.dash-hero h2 {
+  margin: 0;
+  font-size: 1.8rem;
+  line-height: 1.2;
+}
+
+.dash-hero p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+  max-width: 65ch;
+}
+
+.dash-hero .dash-actions .primary {
+  flex: 0 1 auto;
+}
+
+.dash-snapshot h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.dash-snapshot .stats {
+  background: var(--panel-2);
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+.dash-steps,
+.dash-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.dash-steps strong {
+  color: var(--text);
+}
