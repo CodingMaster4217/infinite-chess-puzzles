@@ -5,6 +5,7 @@ export interface Puzzle {
   moves: string[];
   rating: number;
   themes: string[];
+  source?: "bundled" | "lichess-api";
 }
 
 export type BandId = "beginner" | "easy" | "medium" | "hard" | "expert";
@@ -31,6 +32,8 @@ export function bandForRating(rating: number): Band {
 export interface ReviewItem {
   puzzleId: string;
   band: BandId;
+  /** Full puzzle copy, so API-fetched puzzles review offline. Older saves may lack it. */
+  puzzle?: Puzzle;
   dueAt: number; // epoch ms
   intervalDays: number;
   reps: number;
@@ -56,6 +59,7 @@ export interface Progress {
   settings: {
     sound: boolean;
     boardTheme: string;
+    onlinePuzzles: boolean;
   };
 }
 
@@ -71,6 +75,6 @@ export function defaultProgress(): Progress {
     review: [],
     themeStats: {},
     ratingHistory: [],
-    settings: { sound: true, boardTheme: "green" },
+    settings: { sound: true, boardTheme: "green", onlinePuzzles: true },
   };
 }

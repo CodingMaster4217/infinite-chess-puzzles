@@ -70,6 +70,7 @@ export function sanitizeProgress(value: unknown): Progress {
     settings: {
       sound: v.settings?.sound !== false,
       boardTheme: typeof v.settings?.boardTheme === "string" ? v.settings.boardTheme : "green",
+      onlinePuzzles: v.settings?.onlinePuzzles !== false,
     },
   };
 }

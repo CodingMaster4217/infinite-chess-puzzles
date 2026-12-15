@@ -10,6 +10,10 @@ server. Your rating, stats and review queue live in your browser.
 - **6,000 bundled puzzles** sampled from the [Lichess puzzle database](https://database.lichess.org/#puzzles)
   (CC0), split into lazy-loaded packs by rating band: Beginner (<1000),
   Easy (1000–1400), Medium (1400–1800), Hard (1800–2200), Expert (2200+).
+- **Hybrid fresh puzzles** — when online, the site also fetches batches of
+  new puzzles from the Lichess puzzle API, caches them in IndexedDB, and
+  mixes them with the bundled packs (toggleable in settings; falls back to
+  the packs when offline or rate-limited).
 - **Adaptive rating** — an Elo-style puzzle rating that serves puzzles near
   your level, or pick a fixed difficulty band.
 - **Theme filter** — mate in 1/2/3, forks, pins, skewers, discovered attacks,

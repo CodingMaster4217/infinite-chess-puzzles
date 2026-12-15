@@ -1,4 +1,6 @@
 import { Chess, type Move, type Square } from "chess.js";
+import { cachePuzzles, loadCachedPuzzles } from "./cache";
+import { fetchPuzzleBatch } from "./lichess";
 import { BoardView } from "./board";
 import { findPuzzle, pickPuzzle, THEMES } from "./puzzles";
 import { nextReviewInterval, updateRating } from "./rating";
@@ -38,6 +40,64 @@ interface Session {
 
 let session: Session | null = null;
 let busy = false;
+
+// Hybrid mode state: fresh puzzles fetched from Lichess, cached locally.
+let cachedApiPuzzles: Puzzle[] = [];
+let fetchingFresh = false;
+let nextFetchAllowedAt = 0;
+
+function targetRating(): number {
+  if (mode === "adaptive") return progress.rating;
+  const band = BANDS.find((b) => b.id === mode);
+  if (!band) return progress.rating;
+  if (band.id === "beginner") return 800;
+  if (band.id === "expert") return 2400;
+  return Math.round((band.min + band.max) / 2);
+}
+
+function freshUnseenCount(): number {
+  const seen = new Set(progress.seen);
+  return cachedApiPuzzles.filter(
+    (p) => !seen.has(p.id) && (theme === "mix" || p.themes.includes(theme)),
+  ).length;
+}
+
+function renderOnlineStatus(note?: string): void {
+  const el = document.querySelector<HTMLParagraphElement>("#online-status");
+  if (!el) return;
+  el.textContent = !progress.settings.onlinePuzzles
+    ? "Online puzzles off — playing from the bundled 6,000."
+    : (note ??
+      `Hybrid mode on: ${freshUnseenCount()} fresh Lichess puzzles cached, mixed with the bundled packs.`);
+}
+
+/** Top up the fresh-puzzle cache in the background; never blocks play. */
+async function ensureFreshPuzzles(): Promise<void> {
+  if (!progress.settings.onlinePuzzles || fetchingFresh) return;
+  if (Date.now() < nextFetchAllowedAt) return;
+  if (freshUnseenCount() >= 20) return;
+  fetchingFresh = true;
+  try {
+    const { puzzles, rateLimited } = await fetchPuzzleBatch(theme, targetRating(), 30);
+    if (puzzles.length > 0) {
+      await cachePuzzles(puzzles);
+      const known = new Set(cachedApiPuzzles.map((p) => p.id));
+      cachedApiPuzzles = [...cachedApiPuzzles, ...puzzles.filter((p) => !known.has(p.id))];
+      nextFetchAllowedAt = Date.now() + 60_000;
+      renderOnlineStatus();
+    } else {
+      // Offline or rate-limited: keep playing from the packs, retry later.
+      nextFetchAllowedAt = Date.now() + (rateLimited ? 5 * 60_000 : 2 * 60_000);
+      renderOnlineStatus(
+        rateLimited
+          ? "Lichess rate-limited fresh puzzles for now — playing from the bundled packs."
+          : "Couldn't reach Lichess — playing from the bundled packs.",
+      );
+    }
+  } finally {
+    fetchingFresh = false;
+  }
+}
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 app.innerHTML = `
@@ -107,6 +167,10 @@ app.innerHTML = `
         <label class="inline">
           <input type="checkbox" id="sound-toggle" /> Sound
         </label>
+        <label class="inline">
+          <input type="checkbox" id="online-toggle" /> Fresh puzzles from Lichess (online)
+        </label>
+        <p class="fine-print" id="online-status"></p>
         <div class="progress-actions">
           <button id="export-btn" type="button">Export progress</button>
           <button id="import-btn" type="button">Import progress</button>
@@ -124,7 +188,8 @@ app.innerHTML = `
   <footer class="site-footer">
     <p>
       Puzzles from the <a href="https://database.lichess.org/#puzzles" rel="noopener">Lichess puzzle database</a>
-      (CC0). Piece set: Cburnett. Built with TypeScript, Vite and chess.js.
+      (CC0), plus fresh puzzles fetched from the Lichess API when online mode is on.
+      Piece set: Cburnett. Built with TypeScript, Vite and chess.js.
     </p>
     <p>How it works: find the best move sequence. A wrong move, hint, reveal or skip counts as a
     failed attempt for rating, and the puzzle joins your review queue to come back later.</p>
@@ -197,6 +262,7 @@ function render(): void {
   metaEl.innerHTML =
     `Puzzle <strong>${session.puzzle.id}</strong> · rated <strong>${session.puzzle.rating}</strong>` +
     (reviewing ? ` · <strong>review</strong> (rating unchanged)` : "") +
+    (session.puzzle.source === "lichess-api" ? ` · fresh from Lichess` : "") +
     (themes.length ? `<br />Themes: ${themes.map(prettyTheme).join(", ")}` : "");
   nextBtn.hidden = !session.finished;
   renderStats();
@@ -243,7 +309,7 @@ async function startNextPuzzle(): Promise<void> {
       if (!item) {
         reviewing = false;
       } else {
-        puzzle = await findPuzzle(item.band, item.puzzleId);
+        puzzle = item.puzzle ?? (await findPuzzle(item.band, item.puzzleId));
         if (!puzzle) {
           // Puzzle pack changed since it was queued; drop the stale entry.
           progress.review = progress.review.filter((r) => r.puzzleId !== item.puzzleId);
@@ -258,9 +324,11 @@ async function startNextPuzzle(): Promise<void> {
         theme,
         playerRating: progress.rating,
         seen: new Set(progress.seen),
+        extraPool: progress.settings.onlinePuzzles ? cachedApiPuzzles : [],
       });
     }
     beginPuzzle(puzzle);
+    void ensureFreshPuzzles();
   } catch (err) {
     statusEl.textContent = err instanceof Error ? err.message : "Could not load puzzles.";
     statusEl.dataset.kind = "bad";
@@ -454,6 +522,7 @@ function queueForReview(puzzle: Puzzle): void {
   progress.review.push({
     puzzleId: puzzle.id,
     band: bandForRating(puzzle.rating).id,
+    puzzle,
     dueAt: Date.now() + 24 * 60 * 60 * 1000,
     intervalDays: 1,
     reps: 0,
@@ -582,6 +651,15 @@ soundToggle.addEventListener("change", () => {
   save();
 });
 
+const onlineToggle = document.querySelector<HTMLInputElement>("#online-toggle")!;
+onlineToggle.checked = progress.settings.onlinePuzzles;
+onlineToggle.addEventListener("change", () => {
+  progress.settings.onlinePuzzles = onlineToggle.checked;
+  save();
+  renderOnlineStatus();
+  if (onlineToggle.checked) void ensureFreshPuzzles();
+});
+
 document.querySelector("#export-btn")!.addEventListener("click", () => {
   const blob = new Blob([exportProgress(progress)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -621,4 +699,9 @@ document.querySelector("#reset-btn")!.addEventListener("click", () => {
 });
 
 renderStats();
-void startNextPuzzle();
+renderOnlineStatus();
+void (async () => {
+  cachedApiPuzzles = await loadCachedPuzzles();
+  renderOnlineStatus();
+  await startNextPuzzle();
+})();
