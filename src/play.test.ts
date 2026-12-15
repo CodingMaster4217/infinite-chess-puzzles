@@ -83,3 +83,30 @@ describe("pickBotMove", () => {
     expect(pickBotMove([], level("advanced"), legal, () => 0.5)).toBe("e2e4");
   });
 });
+
+import { Chess } from "chess.js";
+import { gameResult } from "./play";
+
+describe("gameResult", () => {
+  it("checkmate win and loss", () => {
+    const mate = new Chess();
+    for (const san of ["f3", "e5", "g4", "Qh4#"]) mate.move(san);
+    expect(gameResult(mate, "b", "Beginner")?.outcome).toBe("win");
+    expect(gameResult(mate, "w", "Beginner")?.outcome).toBe("loss");
+    expect(gameResult(mate, "w", "Beginner")?.reason).toContain("Checkmate");
+  });
+
+  it("stalemate is a draw", () => {
+    const stale = new Chess("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+    expect(gameResult(stale, "w", "Master")).toEqual({
+      outcome: "draw", title: "Draw",
+      reason: "Stalemate — no legal moves, but not in check.",
+    });
+  });
+
+  it("ongoing game has no result; pinned pieces have no legal moves", () => {
+    expect(gameResult(new Chess(), "w", "Beginner")).toBeNull();
+    const pinned = new Chess("4r1k1/8/8/8/8/8/4N3/4K3 w - - 0 1");
+    expect(pinned.moves({ square: "e2", verbose: true })).toHaveLength(0);
+  });
+});

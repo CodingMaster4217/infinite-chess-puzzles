@@ -20,7 +20,7 @@ import {
   type GameAnalysis,
   type MoveAnalysis,
 } from "./analysis";
-import { BOT_LEVELS, pickBotMove, PlayEngine, type BotLevel } from "./play";
+import { BOT_LEVELS, gameResult, pickBotMove, PlayEngine, type BotLevel } from "./play";
 import { OPENINGS, type Opening, type OpeningLine } from "./openings";
 import "./style.css";
 
@@ -341,7 +341,20 @@ app.innerHTML = `
   <main class="layout" id="view-play" hidden>
     <section class="board-wrap">
       <div class="board-status" id="play-status" role="status" aria-live="polite">Pick a level and start a game.</div>
-      <div id="play-board" class="board theme-green" aria-label="Play board"></div>
+      <div class="board-frame">
+        <div id="play-board" class="board theme-green" aria-label="Play board"></div>
+        <div class="game-over" id="play-game-over" hidden role="dialog" aria-label="Game over">
+          <div class="game-over-card">
+            <h2 id="play-result-title">Game over</h2>
+            <p id="play-result-reason"></p>
+            <div class="dash-actions">
+              <button type="button" class="primary" id="play-over-rematch-btn">Rematch</button>
+              <button type="button" id="play-over-analyze-btn">Analyze this game →</button>
+              <button type="button" id="play-over-close-btn">View board</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="board-meta" id="play-meta"></div>
     </section>
     <aside class="panel">
@@ -1073,22 +1086,24 @@ botLevelSelect.value = playLevel.id;
 const playBoard = new BoardView(playBoardEl, {
   canSelect: (sq) =>
     !playOver && !playThinking && playChess.turn() === playPlayerColor &&
-    playChess.get(sq as Square)?.color === playPlayerColor,
+    playChess.get(sq as Square)?.color === playPlayerColor &&
+    playChess.moves({ square: sq as Square, verbose: true }).length > 0,
   onSquare: (sq) => handlePlaySquare(sq),
   onDrop: (from, to) => attemptPlayMove(from, to),
 });
 
 function playResultText(): string | null {
-  if (playChess.isCheckmate()) {
-    return playChess.turn() === playPlayerColor
-      ? `Checkmate — ${playLevel.label} wins.`
-      : "Checkmate — you win! 🎉";
-  }
-  if (playChess.isStalemate()) return "Stalemate — draw.";
-  if (playChess.isDraw()) return "Draw.";
-  if (playChess.isThreefoldRepetition()) return "Draw by repetition.";
-  if (playChess.isInsufficientMaterial()) return "Draw — insufficient material.";
-  return null;
+  return gameResult(playChess, playPlayerColor, playLevel.label)?.reason ?? null;
+}
+
+function showGameOver(title: string, reason: string): void {
+  document.querySelector("#play-result-title")!.textContent = title;
+  document.querySelector("#play-result-reason")!.textContent =
+    `${reason} Game length: ${Math.ceil(playChess.history().length / 2)} moves.`;
+  document.querySelector<HTMLElement>("#play-game-over")!.hidden = false;
+}
+function hideGameOver(): void {
+  document.querySelector<HTMLElement>("#play-game-over")!.hidden = true;
 }
 
 function renderPlay(): void {
@@ -1136,10 +1151,12 @@ function renderPlay(): void {
 }
 
 function finishPlayIfOver(): boolean {
-  if (!playResultText()) return false;
+  const result = gameResult(playChess, playPlayerColor, playLevel.label);
+  if (!result) return false;
   playOver = true;
   playThinking = false;
   renderPlay();
+  showGameOver(result.title, result.reason);
   return true;
 }
 
@@ -1186,6 +1203,7 @@ function startPlayGame(): void {
   playLastMove = null;
   playThinking = false;
   playOver = false;
+  hideGameOver();
   document.querySelector("#bot-blurb")!.textContent = playLevel.blurb;
   renderPlay();
   if (playPlayerColor === "b") void botMove();
@@ -1209,9 +1227,20 @@ function attemptPlayMove(from: string, to: string): void {
   const legal = playChess.moves({ square: from as Square, verbose: true })
     .filter((m) => m.to === to);
   if (legal.length === 0) {
-    playSelected =
-      playChess.get(to as Square)?.color === playPlayerColor ? to : null;
-    renderPlay();
+    if (playChess.get(to as Square)?.color === playPlayerColor) {
+      playSelected = to;
+      renderPlay();
+    } else {
+      playSelected = null;
+      renderPlay();
+      playSound("wrong");
+      const piece = playChess.get(from as Square);
+      playStatusEl.textContent = playChess.inCheck()
+        ? "Illegal move — you're in check, so your move must get your king out of check."
+        : piece?.type === "k"
+          ? "Illegal move — your king can't move into check."
+          : "Illegal move — that would leave your king in check (the piece may be pinned), or it isn't a legal move for that piece.";
+    }
     return;
   }
   const doMove = (promotion?: string) => {
@@ -1238,6 +1267,12 @@ botLevelSelect.addEventListener("change", () => {
 document.querySelector("#bot-blurb")!.textContent = playLevel.blurb;
 document.querySelector("#play-new-btn")!.addEventListener("click", startPlayGame);
 document.querySelector("#play-rematch-btn")!.addEventListener("click", startPlayGame);
+document.querySelector("#play-over-rematch-btn")!.addEventListener("click", startPlayGame);
+document.querySelector("#play-over-close-btn")!.addEventListener("click", hideGameOver);
+document.querySelector("#play-over-analyze-btn")!.addEventListener("click", () => {
+  hideGameOver();
+  document.querySelector<HTMLButtonElement>("#play-analyze-btn")!.click();
+});
 document.querySelector("#play-resign-btn")!.addEventListener("click", () => {
   if (playOver) return;
   playGeneration++;
@@ -1246,6 +1281,7 @@ document.querySelector("#play-resign-btn")!.addEventListener("click", () => {
   playThinking = false;
   renderPlay();
   playStatusEl.textContent = `You resigned — ${playLevel.label} wins. Analyze the game to find where it turned.`;
+  showGameOver("You lose", `You resigned — ${playLevel.label} wins.`);
 });
 document.querySelector("#play-takeback-btn")!.addEventListener("click", () => {
   if (playOver || playThinking) return;
@@ -1515,6 +1551,7 @@ document.querySelector("#opening-playout-btn")!.addEventListener("click", () => 
   playLastMove = openingLastMove;
   playThinking = false;
   playOver = false;
+  hideGameOver();
   showView("play");
   renderPlay();
   playStatusEl.textContent =

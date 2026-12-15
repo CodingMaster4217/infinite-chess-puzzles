@@ -228,3 +228,29 @@ export class PlayEngine {
     if (this.searchResolve) this.send("stop");
   }
 }
+
+export interface GameResult {
+  outcome: "win" | "loss" | "draw";
+  title: string;
+  reason: string;
+}
+
+/** Result of a finished game from the human player's perspective, or null. */
+export function gameResult(
+  chess: { isCheckmate(): boolean; isStalemate(): boolean; isDraw(): boolean;
+           isThreefoldRepetition(): boolean; isInsufficientMaterial(): boolean;
+           turn(): "w" | "b" },
+  playerColor: "w" | "b",
+  botLabel: string,
+): GameResult | null {
+  if (chess.isCheckmate()) {
+    return chess.turn() === playerColor
+      ? { outcome: "loss", title: "You lose", reason: `Checkmate — ${botLabel} wins.` }
+      : { outcome: "win", title: "You win! 🎉", reason: `Checkmate — you beat ${botLabel}.` };
+  }
+  if (chess.isStalemate()) return { outcome: "draw", title: "Draw", reason: "Stalemate — no legal moves, but not in check." };
+  if (chess.isThreefoldRepetition()) return { outcome: "draw", title: "Draw", reason: "Threefold repetition." };
+  if (chess.isInsufficientMaterial()) return { outcome: "draw", title: "Draw", reason: "Insufficient material to checkmate." };
+  if (chess.isDraw()) return { outcome: "draw", title: "Draw", reason: "Draw by the fifty-move rule." };
+  return null;
+}
