@@ -261,6 +261,14 @@ app.innerHTML = `
         </label>
         <button type="button" class="primary" id="add-mistakes-btn">Add mistakes to review queue</button>
         <p class="fine-print" id="add-mistakes-status"></p>
+        <div class="move-nav" aria-label="Step through moves">
+          <button type="button" id="analysis-first-btn" title="First move">⏮</button>
+          <button type="button" id="analysis-prev-btn">◀ Previous</button>
+          <span id="analysis-move-counter">No analysis yet</span>
+          <button type="button" id="analysis-next-btn">Next ▶</button>
+          <button type="button" id="analysis-last-btn" title="Last move">⏭</button>
+        </div>
+        <p class="fine-print">Step with Previous/Next, or click any move below to jump to it. The board shows the position before that move, with the engine's best move highlighted.</p>
         <div class="move-list" id="move-list"></div>
       </section>
     </aside>
@@ -390,6 +398,14 @@ app.innerHTML = `
       </section>
       <section class="analyze-results">
         <h2>Moves</h2>
+        <div class="move-nav" aria-label="Step through moves">
+          <button type="button" id="play-first-btn" title="Start position">⏮</button>
+          <button type="button" id="play-prev-btn">◀ Previous</button>
+          <span id="play-move-counter">Live</span>
+          <button type="button" id="play-next-btn">Next ▶</button>
+          <button type="button" id="play-live-btn" title="Back to live position">⏭ Live</button>
+        </div>
+        <p class="fine-print">Step back to review earlier positions, or click a move. Viewing history doesn't affect the game — press Live to return.</p>
         <div class="play-moves" id="play-moves">No moves yet.</div>
       </section>
     </aside>
@@ -1069,10 +1085,11 @@ let playChess = new Chess();
 let playPlayerColor: "w" | "b" = "w";
 let playLevel: BotLevel = BOT_LEVELS[1];
 let playSelected: string | null = null;
-let playLastMove: { from: string; to: string } | null = null;
 let playThinking = false;
 let playOver = false;
 let playGeneration = 0;
+let playViewPly: number | null = null; // null = live position
+let playStartFen = new Chess().fen();
 
 const playBoardEl = document.querySelector<HTMLDivElement>("#play-board")!;
 playBoardEl.className = `board theme-${progress.settings.boardTheme}`;
@@ -1085,7 +1102,7 @@ botLevelSelect.value = playLevel.id;
 
 const playBoard = new BoardView(playBoardEl, {
   canSelect: (sq) =>
-    !playOver && !playThinking && playChess.turn() === playPlayerColor &&
+    playViewPly === null && !playOver && !playThinking && playChess.turn() === playPlayerColor &&
     playChess.get(sq as Square)?.color === playPlayerColor &&
     playChess.moves({ square: sq as Square, verbose: true }).length > 0,
   onSquare: (sq) => handlePlaySquare(sq),
@@ -1106,48 +1123,79 @@ function hideGameOver(): void {
   document.querySelector<HTMLElement>("#play-game-over")!.hidden = true;
 }
 
+function playViewChess(): { chess: Chess; lastMove: { from: string; to: string } | null } {
+  const history = playChess.history({ verbose: true });
+  const ply = playViewPly === null ? history.length : Math.min(playViewPly, history.length);
+  const chess = new Chess(playStartFen);
+  let lastMove: { from: string; to: string } | null = null;
+  for (let i = 0; i < ply; i++) {
+    const m = chess.move(history[i].san);
+    lastMove = { from: m.from, to: m.to };
+  }
+  return { chess, lastMove };
+}
+
 function renderPlay(): void {
+  const history = playChess.history();
+  if (playViewPly !== null && playViewPly >= history.length) playViewPly = null;
+  const viewing = playViewPly !== null;
+  const { chess: viewChess, lastMove: viewLastMove } = playViewChess();
   const legalTargets = new Set<string>();
-  if (playSelected && !playOver && !playThinking) {
+  if (!viewing && playSelected && !playOver && !playThinking) {
     for (const m of playChess.moves({ square: playSelected as Square, verbose: true })) {
       legalTargets.add(m.to);
     }
   }
   playBoard.render({
-    pieces: piecesMap(playChess),
+    pieces: piecesMap(viewChess),
     orientation: playPlayerColor,
-    selected: playSelected,
+    selected: viewing ? null : playSelected,
     legalTargets,
-    lastMove: playLastMove,
+    lastMove: viewLastMove,
     hintSquares: new Set(),
     wrongSquare: null,
-    checkSquare: checkSquare(playChess),
+    checkSquare: checkSquare(viewChess),
   });
   const result = playResultText();
-  playStatusEl.textContent = playOver
-    ? (result ?? playStatusEl.textContent)
-    : playThinking
-      ? `${playLevel.label} is thinking…`
-      : playChess.turn() === playPlayerColor
-        ? `Your move (${playPlayerColor === "w" ? "White" : "Black"})${playChess.inCheck() ? " — you're in check!" : ""}`
-        : `${playLevel.label} to move…`;
+  playStatusEl.textContent = viewing
+    ? `Viewing ${playViewPly === 0 ? "the start position" : `after ${Math.ceil(playViewPly! / 2)}${playViewPly! % 2 ? "." : "…"} ${history[playViewPly! - 1]}`} — press ⏭ Live to return to the game.`
+    : playOver
+      ? (result ?? playStatusEl.textContent)
+      : playThinking
+        ? `${playLevel.label} is thinking…`
+        : playChess.turn() === playPlayerColor
+          ? `Your move (${playPlayerColor === "w" ? "White" : "Black"})${playChess.inCheck() ? " — you're in check!" : ""}`
+          : `${playLevel.label} to move…`;
   playMetaEl.innerHTML =
     `You (${playPlayerColor === "w" ? "White" : "Black"}) vs <strong>${playLevel.label}</strong>` +
     (playLevel.rating ? ` · ~${playLevel.rating}` : " · max Stockfish");
-  const history = playChess.history();
   if (history.length === 0) {
     playMovesEl.textContent = "No moves yet.";
   } else {
-    const rows: string[] = [];
-    for (let i = 0; i < history.length; i += 2) {
-      rows.push(`${i / 2 + 1}. ${history[i]}${history[i + 1] ? ` ${history[i + 1]}` : ""}`);
-    }
-    playMovesEl.textContent = rows.join("  ");
+    playMovesEl.innerHTML = history.map((san, i) =>
+      `${i % 2 === 0 ? `<span class="move-num">${i / 2 + 1}.</span>` : ""}` +
+      `<button type="button" class="play-move${(viewing ? playViewPly : history.length) === i + 1 ? " active" : ""}" data-ply="${i + 1}">${san}</button>`,
+    ).join(" ");
+    playMovesEl.querySelectorAll<HTMLButtonElement>(".play-move").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ply = Number(btn.dataset.ply);
+        playViewPly = ply >= history.length ? null : ply;
+        playSelected = null;
+        renderPlay();
+      });
+    });
   }
+  document.querySelector("#play-move-counter")!.textContent = viewing
+    ? `Move ${playViewPly} of ${history.length}`
+    : history.length ? `Live · move ${history.length} of ${history.length}` : "Live";
+  document.querySelector<HTMLButtonElement>("#play-prev-btn")!.disabled = history.length === 0 || playViewPly === 0;
+  document.querySelector<HTMLButtonElement>("#play-first-btn")!.disabled = history.length === 0 || playViewPly === 0;
+  document.querySelector<HTMLButtonElement>("#play-next-btn")!.disabled = !viewing;
+  document.querySelector<HTMLButtonElement>("#play-live-btn")!.disabled = !viewing;
   document.querySelector<HTMLElement>("#play-after")!.hidden = !playOver;
   document.querySelector<HTMLButtonElement>("#play-resign-btn")!.disabled = playOver;
   document.querySelector<HTMLButtonElement>("#play-takeback-btn")!.disabled =
-    playOver || playThinking || history.length === 0;
+    viewing || playOver || playThinking || history.length === 0;
 }
 
 function finishPlayIfOver(): boolean {
@@ -1176,7 +1224,6 @@ async function botMove(): Promise<void> {
       to: uci.slice(2, 4),
       promotion: uci[4] as Move["promotion"],
     });
-    playLastMove = { from: move.from, to: move.to };
     playSelected = null;
     playSound(move.captured ? "capture" : playChess.inCheck() ? "check" : "move");
   } catch {
@@ -1199,8 +1246,9 @@ function startPlayGame(): void {
   playPlayerColor =
     colorChoice === "random" ? (Math.random() < 0.5 ? "w" : "b") : (colorChoice as "w" | "b");
   playChess = new Chess();
+  playStartFen = playChess.fen();
+  playViewPly = null;
   playSelected = null;
-  playLastMove = null;
   playThinking = false;
   playOver = false;
   hideGameOver();
@@ -1210,7 +1258,7 @@ function startPlayGame(): void {
 }
 
 function handlePlaySquare(sq: string): void {
-  if (playOver || playThinking || playChess.turn() !== playPlayerColor) return;
+  if (playViewPly !== null || playOver || playThinking || playChess.turn() !== playPlayerColor) return;
   if (playSelected && sq !== playSelected) {
     attemptPlayMove(playSelected, sq);
     return;
@@ -1223,7 +1271,7 @@ function handlePlaySquare(sq: string): void {
 }
 
 function attemptPlayMove(from: string, to: string): void {
-  if (playOver || playThinking || playChess.turn() !== playPlayerColor) return;
+  if (playViewPly !== null || playOver || playThinking || playChess.turn() !== playPlayerColor) return;
   const legal = playChess.moves({ square: from as Square, verbose: true })
     .filter((m) => m.to === to);
   if (legal.length === 0) {
@@ -1245,7 +1293,6 @@ function attemptPlayMove(from: string, to: string): void {
   }
   const doMove = (promotion?: string) => {
     const move = playChess.move({ from, to, promotion: promotion as Move["promotion"] });
-    playLastMove = { from: move.from, to: move.to };
     playSelected = null;
     playSound(move.captured ? "capture" : playChess.inCheck() ? "check" : "move");
     if (!finishPlayIfOver()) {
@@ -1268,6 +1315,27 @@ document.querySelector("#bot-blurb")!.textContent = playLevel.blurb;
 document.querySelector("#play-new-btn")!.addEventListener("click", startPlayGame);
 document.querySelector("#play-rematch-btn")!.addEventListener("click", startPlayGame);
 document.querySelector("#play-over-rematch-btn")!.addEventListener("click", startPlayGame);
+document.querySelector("#play-prev-btn")!.addEventListener("click", () => {
+  const len = playChess.history().length;
+  playViewPly = Math.max(0, (playViewPly ?? len) - 1);
+  playSelected = null;
+  renderPlay();
+});
+document.querySelector("#play-next-btn")!.addEventListener("click", () => {
+  if (playViewPly === null) return;
+  const len = playChess.history().length;
+  playViewPly = playViewPly + 1 >= len ? null : playViewPly + 1;
+  renderPlay();
+});
+document.querySelector("#play-first-btn")!.addEventListener("click", () => {
+  playViewPly = 0;
+  playSelected = null;
+  renderPlay();
+});
+document.querySelector("#play-live-btn")!.addEventListener("click", () => {
+  playViewPly = null;
+  renderPlay();
+});
 document.querySelector("#play-over-close-btn")!.addEventListener("click", hideGameOver);
 document.querySelector("#play-over-analyze-btn")!.addEventListener("click", () => {
   hideGameOver();
@@ -1288,9 +1356,6 @@ document.querySelector("#play-takeback-btn")!.addEventListener("click", () => {
   // Undo bot + player move so it's the player's turn again.
   playChess.undo();
   if (playChess.turn() !== playPlayerColor) playChess.undo();
-  const history = playChess.history({ verbose: true });
-  const last = history[history.length - 1];
-  playLastMove = last ? { from: last.from, to: last.to } : null;
   playSelected = null;
   renderPlay();
 });
@@ -1547,8 +1612,9 @@ document.querySelector("#opening-playout-btn")!.addEventListener("click", () => 
   playPlayerColor = openingCurrent.color;
   playColorSelect.value = playPlayerColor;
   playChess = new Chess(openingChess.fen());
+  playStartFen = playChess.fen();
+  playViewPly = null;
   playSelected = null;
-  playLastMove = openingLastMove;
   playThinking = false;
   playOver = false;
   hideGameOver();
@@ -1565,6 +1631,7 @@ fillOpeningSelects();
 
 const engine = new Engine();
 let lastAnalysis: GameAnalysis | null = null;
+let analysisSelectedPly: number | null = null;
 let analyzing = false;
 
 const pgnInput = document.querySelector<HTMLTextAreaElement>("#pgn-input")!;
@@ -1640,6 +1707,29 @@ function renderAnalysisPreview(move: MoveAnalysis | null): void {
     `winning chances ${Math.round(move.winBefore)}% → ${Math.round(move.winAfter)}%`;
 }
 
+function selectAnalysisMove(ply: number): void {
+  if (!lastAnalysis || lastAnalysis.moves.length === 0) return;
+  analysisSelectedPly = Math.max(0, Math.min(ply, lastAnalysis.moves.length - 1));
+  const list = document.querySelector<HTMLDivElement>("#move-list")!;
+  list.querySelectorAll(".move-row").forEach((r) =>
+    r.classList.toggle("active", Number((r as HTMLElement).dataset.ply) === analysisSelectedPly));
+  list.querySelector<HTMLElement>(`[data-ply="${analysisSelectedPly}"]`)
+    ?.scrollIntoView({ block: "nearest" });
+  renderAnalysisPreview(lastAnalysis.moves[analysisSelectedPly]);
+  updateAnalysisNav();
+}
+
+function updateAnalysisNav(): void {
+  const total = lastAnalysis?.moves.length ?? 0;
+  const current = analysisSelectedPly;
+  document.querySelector("#analysis-move-counter")!.textContent =
+    total === 0 ? "No analysis yet" : `Move ${(current ?? 0) + 1} of ${total}`;
+  document.querySelector<HTMLButtonElement>("#analysis-prev-btn")!.disabled = total === 0 || (current ?? 0) <= 0;
+  document.querySelector<HTMLButtonElement>("#analysis-first-btn")!.disabled = total === 0 || (current ?? 0) <= 0;
+  document.querySelector<HTMLButtonElement>("#analysis-next-btn")!.disabled = total === 0 || (current ?? 0) >= total - 1;
+  document.querySelector<HTMLButtonElement>("#analysis-last-btn")!.disabled = total === 0 || (current ?? 0) >= total - 1;
+}
+
 function classificationBadge(move: MoveAnalysis): string {
   const symbols: Record<string, string> = {
     best: "★ best",
@@ -1680,21 +1770,22 @@ function renderAnalysisResults(analysis: GameAnalysis): void {
     )
     .join("");
   list.querySelectorAll<HTMLButtonElement>(".move-row").forEach((row) => {
-    row.addEventListener("click", () => {
-      list.querySelectorAll(".move-row").forEach((r) => r.classList.remove("active"));
-      row.classList.add("active");
-      renderAnalysisPreview(analysis.moves[Number(row.dataset.ply)]);
-    });
+    row.addEventListener("click", () => selectAnalysisMove(Number(row.dataset.ply)));
   });
   const firstMistake =
     analysis.moves.find((m) => m.classification === "blunder") ??
     analysis.moves.find((m) => m.classification === "mistake");
-  if (firstMistake) {
-    renderAnalysisPreview(firstMistake);
-    list.querySelector<HTMLElement>(`[data-ply="${firstMistake.ply}"]`)?.classList.add("active");
-  }
+  selectAnalysisMove(firstMistake ? firstMistake.ply : 0);
   document.querySelector("#add-mistakes-status")!.textContent = "";
 }
+
+document.querySelector("#analysis-prev-btn")!.addEventListener("click", () =>
+  selectAnalysisMove((analysisSelectedPly ?? 0) - 1));
+document.querySelector("#analysis-next-btn")!.addEventListener("click", () =>
+  selectAnalysisMove((analysisSelectedPly ?? 0) + 1));
+document.querySelector("#analysis-first-btn")!.addEventListener("click", () => selectAnalysisMove(0));
+document.querySelector("#analysis-last-btn")!.addEventListener("click", () =>
+  selectAnalysisMove((lastAnalysis?.moves.length ?? 1) - 1));
 
 analyzeBtn.addEventListener("click", async () => {
   if (analyzing) return;

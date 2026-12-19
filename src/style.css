@@ -686,3 +686,46 @@ button.danger {
   justify-content: center;
   flex-wrap: wrap;
 }
+
+.move-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0;
+}
+
+.move-nav span {
+  color: var(--muted);
+  font-size: 0.9rem;
+  min-width: 7.5rem;
+  text-align: center;
+}
+
+.move-nav button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.play-move {
+  background: none;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+
+.play-move:hover {
+  background: var(--panel-2);
+}
+
+.play-move.active {
+  background: var(--accent, #4c9aff);
+  color: #fff;
+}
+
+.move-num {
+  color: var(--muted);
+}
