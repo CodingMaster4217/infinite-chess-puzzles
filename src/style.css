@@ -729,3 +729,9 @@ button.danger {
 .move-num {
   color: var(--muted);
 }
+
+.active-toggle {
+  background: var(--accent, #4c9aff);
+  color: #fff;
+  border-color: transparent;
+}

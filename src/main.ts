@@ -268,6 +268,11 @@ app.innerHTML = `
           <button type="button" id="analysis-next-btn">Next ▶</button>
           <button type="button" id="analysis-last-btn" title="Last move">⏭</button>
         </div>
+        <div class="move-nav" aria-label="Board perspective">
+          <span>Perspective:</span>
+          <button type="button" id="analysis-perspective-w" class="active-toggle">White</button>
+          <button type="button" id="analysis-perspective-b">Black</button>
+        </div>
         <p class="fine-print">Step with Previous/Next, or click any move below to jump to it. The board shows the position before that move, with the engine's best move highlighted.</p>
         <div class="move-list" id="move-list"></div>
       </section>
@@ -1632,6 +1637,8 @@ fillOpeningSelects();
 const engine = new Engine();
 let lastAnalysis: GameAnalysis | null = null;
 let analysisSelectedPly: number | null = null;
+let analysisPerspective: "w" | "b" =
+  localStorage.getItem("icp-analysis-perspective") === "b" ? "b" : "w";
 let analyzing = false;
 
 const pgnInput = document.querySelector<HTMLTextAreaElement>("#pgn-input")!;
@@ -1663,7 +1670,7 @@ function renderAnalysisPreview(move: MoveAnalysis | null): void {
     const chess = new Chess();
     analysisBoard.render({
       pieces: piecesMap(chess),
-      orientation: "w",
+      orientation: analysisPerspective,
       selected: null,
       legalTargets: new Set(),
       lastMove: null,
@@ -1682,7 +1689,7 @@ function renderAnalysisPreview(move: MoveAnalysis | null): void {
   }
   analysisBoard.render({
     pieces: piecesMap(chess),
-    orientation: move.color,
+    orientation: analysisPerspective,
     selected: null,
     legalTargets: new Set(),
     lastMove: null,
@@ -1713,8 +1720,14 @@ function selectAnalysisMove(ply: number): void {
   const list = document.querySelector<HTMLDivElement>("#move-list")!;
   list.querySelectorAll(".move-row").forEach((r) =>
     r.classList.toggle("active", Number((r as HTMLElement).dataset.ply) === analysisSelectedPly));
-  list.querySelector<HTMLElement>(`[data-ply="${analysisSelectedPly}"]`)
-    ?.scrollIntoView({ block: "nearest" });
+  const row = list.querySelector<HTMLElement>(`[data-ply="${analysisSelectedPly}"]`);
+  if (row) {
+    // Keep the selected move visible inside the list only — never scroll the page.
+    const top = row.offsetTop - list.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + row.offsetHeight > list.scrollTop + list.clientHeight)
+      list.scrollTop = top + row.offsetHeight - list.clientHeight;
+  }
   renderAnalysisPreview(lastAnalysis.moves[analysisSelectedPly]);
   updateAnalysisNav();
 }
@@ -1779,6 +1792,18 @@ function renderAnalysisResults(analysis: GameAnalysis): void {
   document.querySelector("#add-mistakes-status")!.textContent = "";
 }
 
+function setAnalysisPerspective(color: "w" | "b"): void {
+  analysisPerspective = color;
+  localStorage.setItem("icp-analysis-perspective", color);
+  document.querySelector("#analysis-perspective-w")!.classList.toggle("active-toggle", color === "w");
+  document.querySelector("#analysis-perspective-b")!.classList.toggle("active-toggle", color === "b");
+  if (lastAnalysis && analysisSelectedPly !== null)
+    renderAnalysisPreview(lastAnalysis.moves[analysisSelectedPly]);
+  else renderAnalysisPreview(null);
+}
+document.querySelector("#analysis-perspective-w")!.addEventListener("click", () => setAnalysisPerspective("w"));
+document.querySelector("#analysis-perspective-b")!.addEventListener("click", () => setAnalysisPerspective("b"));
+setAnalysisPerspective(analysisPerspective);
 document.querySelector("#analysis-prev-btn")!.addEventListener("click", () =>
   selectAnalysisMove((analysisSelectedPly ?? 0) - 1));
 document.querySelector("#analysis-next-btn")!.addEventListener("click", () =>
